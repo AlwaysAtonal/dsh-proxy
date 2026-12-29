@@ -5,6 +5,8 @@ node_modules/
 # Build, pack and release outputs
 .pack-cache/
 .pack-result.json
+.npm-cache/
+dist/
 *.tgz
 
 # Local integration and verification scratch data

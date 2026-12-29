@@ -35,7 +35,7 @@ function fakeReact() {
 
 test('Client module registers a localized bundle configuration page', () => {
   const definition = loadDefinition()
-  assert.equal(definition.id, 'dsh-proxy')
+  assert.equal(definition.id, 'dsh-plugin-local-proxy')
   const mod = definition.factory(name => {
     assert.equal(name, 'react')
     return fakeReact()
@@ -64,7 +64,7 @@ test('Client module registers a localized bundle configuration page', () => {
     effect(factory) { return factory() },
   }
   mod.apply(ctx)
-  assert.equal(dictionary.namespace, 'dsh-proxy')
+  assert.equal(dictionary.namespace, definition.id)
   assert.equal(typeof dictionary.dicts.zh.title, 'string')
   assert.equal(typeof dictionary.dicts.en.title, 'string')
   for (const key of Object.keys(dictionary.dicts.zh)) {
@@ -74,8 +74,8 @@ test('Client module registers a localized bundle configuration page', () => {
     assert.equal(typeof dictionary.dicts.zh[key], 'string', `missing Chinese dictionary key ${key}`)
   }
   assert.equal(registration.options.name, 'plugins.bundle.config')
-  assert.equal(registration.options.key, 'dsh-proxy')
-  assert.equal(registration.options.locale, 'dsh-proxy')
+  assert.equal(registration.options.key, definition.id)
+  assert.equal(registration.options.locale, definition.id)
   assert.equal(typeof registration.component, 'function')
 })
 

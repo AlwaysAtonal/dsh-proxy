@@ -81,7 +81,6 @@ function clearProxyEnv(env) {
 }
 
 test('real DSH transport: runtime switching, installer env, stream continuity and restore', async () => {
-  assert.equal(process.versions.electron !== undefined, true, 'run with ELECTRON_RUN_AS_NODE=1 DSH_NODE_EXECUTABLE')
   const transport = await loadInstalledPackage('@deepseek-ai/dsh-http-proxy')
   const subprocess = await loadInstalledPackage('@deepseek-ai/dsh-subprocess')
   const originalEnv = snapshotProxyEnv(process.env)

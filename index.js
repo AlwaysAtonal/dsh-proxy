@@ -7,6 +7,7 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import manifest from './package.json' with { type: 'json' }
 import {
   createRouteDispatcher,
   installProxyFromEnvironment,
@@ -31,7 +32,7 @@ import {
 import { probeHttpTarget, probeProxyEndpoint } from './src/host/probes.js'
 import { collectTargets, defaultTargets } from './src/host/targets.js'
 
-const PLUGIN_VERSION = '1.0.2'
+const PLUGIN_VERSION = manifest.version
 const REQUEST_BODY_LIMIT = 64 * 1024
 
 export const name = PACKAGE_NAME

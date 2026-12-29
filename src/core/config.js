@@ -6,7 +6,7 @@
  * changing process-wide state.
  */
 
-export const PACKAGE_NAME = 'dsh-proxy'
+export const PACKAGE_NAME = 'dsh-plugin-local-proxy'
 
 export const CONFIG_DEFAULTS = Object.freeze({
   mode: 'follow',

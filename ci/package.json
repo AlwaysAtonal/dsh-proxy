@@ -1,0 +1,10 @@
+{
+  "name": "dsh-local-proxy-test-runtime",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh-http-proxy": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-plugin-manager": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0"
+  }
+}

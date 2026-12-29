@@ -1,13 +1,12 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const installDir = process.env.DSH_INSTALL_DIR
+export const installDir = process.env.DSH_INSTALL_DIR || fileURLToPath(new URL('../ci/', import.meta.url))
 
-/** Load a package from the running DSH installation (requires the DSH Electron Node runtime). */
+/** Desktop's Electron runtime can read ASAR. CI loads the same packages from npm. */
 export async function loadInstalledPackage(name) {
-  if (!installDir) throw new Error('DSH_INSTALL_DIR is not set')
-  if (!process.versions.electron) {
+  if (installDir.includes('app.asar') && !process.versions.electron) {
     throw new Error('Run integration tests with ELECTRON_RUN_AS_NODE=1 and DSH_NODE_EXECUTABLE')
   }
   const require = createRequire(join(installDir, 'package.json'))

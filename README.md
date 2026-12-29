@@ -23,11 +23,23 @@ Configure a local HTTP/HTTPS proxy inside DeepSeek Harness (DSH), apply it to th
 
 ## Install
 
-The plugin is a standard DSH bundle. Keep the DSH installation and user profile untouched until you choose to install it.
+Starting with 1.1.0, the package name is `dsh-plugin-local-proxy`. The GitHub repository remains `AlwaysAtonal/dsh-proxy`. **The npm package `dsh-proxy` belongs to another project.**
+
+### Install from npm for native DSH updates
+
+1. Open **Plugins → Add plugin → Install a third-party plugin**. Enter `dsh-plugin-local-proxy` in **Package name or address**.
+2. Check the package name, version and source before installing. Until the initial npm publication completes or a mirror catches up, the package may be unavailable. Check the [public registry](https://registry.npmjs.org/dsh-plugin-local-proxy) for a `repository.url` pointing to `AlwaysAtonal/dsh-proxy`. You can also use the GitHub address below.
+3. Open **My plugins → Network proxy** and check the version section. Recheck for updates, choose a compatible newer version and confirm. If DSH asks for a restart, restart and check the version and settings. DSH manages these updates. The plugin does not replace itself in the background.
+
+### Switch from a legacy, GitHub or local copy to npm
+
+First confirm that the registry offers this package. Record the mode, protocol, host, port, HTTP/HTTPS overrides, bypass list and timeout. Keep the previous archive. Removing the plugin also stops its proxy, so arrange another route to npm if needed.
+
+Uninstall the old copy, then install by **npm package name** as above. Enable only one copy. Settings saved by 1.0.x usually refer to the old module name. Check **Active settings**, enter any missing values, test, and save. Later updates under the same npm name can use the DSH version panel. GitHub, tag, archive and directory installs stay on their original source until you switch.
 
 ### Install directly from GitHub inside DSH
 
-DSH `0.4.0-rc.1` already provides the repository-address installer in its plugin page; no separate download is needed.
+DSH `0.4.0-rc.1` supports installation from the source repository. To use native npm updates later, follow the migration steps above.
 
 1. Open **Plugins** in DSH.
 2. Click **Add plugin** and choose **Install a third-party plugin** if the menu appears.
@@ -48,10 +60,10 @@ The two DSH host packages used by this plugin are declared as optional peers, so
 1. Build an installable archive from this directory:
 
    ```sh
-   npm pack --cache ./.npm-cache
+   npm run release:pack
    ```
 
-   The result is `dsh-proxy-1.0.2.tgz`.
+   This produces `dsh-plugin-local-proxy-<version>.tgz` and `SHA256SUMS` under `dist/`. Successful tag builds also distribute the archive and checksum via [GitHub Releases](https://github.com/AlwaysAtonal/dsh-proxy/releases).
 2. In DSH, open **Plugins**, choose **Add plugin**, and select the archive or this directory. You can also install the archive with your normal `dsh plugin` workflow.
 3. Open the new bundle's detail page, enable it if needed, and go to **Network proxy**.
 
@@ -70,7 +82,9 @@ The package declares no runtime npm dependencies beyond Host-provided peers, so 
 
 If a change fails, check **Active settings**. When saved and active settings differ, save again or restore defaults before restarting. A delayed profile notification cannot retry a failed change. A discovery timeout uses the available default targets with a warning. No usable targets means the test is incomplete. Cancelling or timing out closes only the disposable diagnostic connections.
 
-### Changes in the patch releases
+### Changes
+
+- **1.1.0** adds a distinct npm name for native DSH updates. GitHub source installation, API routes and the configuration row ID are preserved. Both channels share the same release archive.
 
 - **1.0.2** uses the launcher's resolved HTTP and HTTPS routes for tests and checks the DSH registry first. If DSH defers to pnpm, the check uses pnpm's resolved registry. It preserves external proxy environment changes, rejects empty numeric fields in manual mode, and limits the URL data exposed or sent in diagnostics.
 - **1.0.1** prevents automatic retries after a failed save, reports incomplete tests, and ends stalled proxy tunnels on cancellation or timeout.
@@ -124,7 +138,9 @@ Important implementation details:
 
 ## Development and tests
 
-Run the self-contained tests with Node 22+:
+Run `npm test` for the self-contained tests. On standalone Node 24, use `npm ci --prefix ci --ignore-scripts` to install pinned test dependencies, then `npm run test:all` for the full suite. See [release instructions](https://github.com/AlwaysAtonal/dsh-proxy/blob/master/RELEASING.md) for the maintainer workflow.
+
+The individual unit test files can also be selected directly.
 
 ```sh
 node --test \

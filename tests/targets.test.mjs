@@ -37,8 +37,20 @@ test('collectTargets has safe defaults and derives endpoints from DSH services',
   const targets = await collectTargets(ctx, { DEEPSEEK_BASE_URL: 'https://gateway.example.test/v1/' })
   assert.equal(targets.find(item => item.id === 'deepseek').url, 'https://gateway.example.test/v1/')
   assert.equal(targets.find(item => item.id === 'official-market').url, 'https://index.example.test/community.json')
-  assert.equal(targets.find(item => item.id === 'npm-registry').url, 'https://registry.npmmirror.com/')
+  assert.equal(targets.find(item => item.id === 'npm-registry').url, 'https://registry.npmjs.org/')
   assert.equal(new Set(targets.map(item => item.url)).size, targets.length)
+})
+
+test('use pnpm resolved only when DSH defers to it, and strip query and fragment from discovery', async () => {
+  const ctx = contextWith({
+    pluginMarket: { listIndexes: () => [{ url: 'https://example.test/catalog.json?signature=DEMO#private' }] },
+    pluginManager: { registries: () => ({ registry: null, resolved: 'https://mirror.example.test/pkg?key=DEMO' }) },
+  })
+  const targets = await collectTargets(ctx, { DEEPSEEK_BASE_URL: 'https://api.example.test/v1?token=DEMO#private' })
+  assert.equal(targets.find(t => t.id === 'npm-registry').url, 'https://mirror.example.test/pkg/')
+  assert.equal(targets.find(t => t.id === 'official-market').url, 'https://example.test/catalog.json')
+  assert.equal(targets.find(t => t.id === 'deepseek').url, 'https://api.example.test/v1')
+  assert.doesNotMatch(JSON.stringify(targets), /DEMO|private/)
 })
 
 test('unsafe target credentials are ignored and service errors fall back', async () => {

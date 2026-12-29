@@ -12,16 +12,12 @@ import {
   policyEnvironmentFor,
   proxyEndpointsOf,
   safeTargetLabel,
+  sanitizeText,
 } from './config.js'
 
 /** Remove URL userinfo and control characters from an error detail. */
 export function sanitizeDiagnosticMessage(value) {
-  return String(value ?? '')
-    .replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 320)
+  return sanitizeText(value)
 }
 
 /** Classify transport errors into stable, translatable codes. */
@@ -69,6 +65,8 @@ function targetUrlToProbe(raw) {
     const url = new URL(raw)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
     if (url.username !== '' || url.password !== '') return null
+    url.search = ''
+    url.hash = ''
     return url
   } catch {
     return null
@@ -214,13 +212,38 @@ export async function runDiagnostics({ config, baseline, adapters, signal }) {
     .map(item => ({ ...item, parsedUrl: targetUrlToProbe(item.url) }))
     .filter(item => item.parsedUrl !== null)
 
-  const env = config.mode === 'follow' ? baseline?.env ?? {} : policyEnvironmentFor(config, effective)
+  // Re-parsing the launcher's published env would re-enable the HTTP fallback
+  // for a rejected HTTPS proxy. Use its resolved routes and never pass proxy
+  // credentials, query strings or paths into the disposable dispatcher.
+  const follow = config.mode === 'follow'
+  const env = follow ? {
+    HTTP_PROXY: safeTargetLabel(effective.httpProxy),
+    HTTPS_PROXY: safeTargetLabel(effective.httpsProxy),
+    NO_PROXY: effective.noProxy,
+  } : policyEnvironmentFor(config, effective)
+  const split = follow && env.HTTP_PROXY && !env.HTTPS_PROXY
+  const direct = split ? probeTargets.filter(item => item.parsedUrl.protocol === 'https:') : []
+  const routed = split ? probeTargets.filter(item => item.parsedUrl.protocol === 'http:') : probeTargets
+  const targetsPromise = Promise.all([
+    checkTargets(adapters, env, routed, timeoutMs, signal),
+    checkTargets(adapters, {}, direct, timeoutMs, signal),
+  ]).then(([regularRows, directRows]) => {
+    if (!direct.length) return regularRows
+    let i = 0, j = 0
+    return probeTargets.map(item => item.parsedUrl.protocol === 'https:' ? directRows[j++] : regularRows[i++])
+  })
   const [localCheck, targetChecks] = await Promise.all([
-    localCheckPromise, checkTargets(adapters, env, probeTargets, timeoutMs, signal),
+    localCheckPromise, targetsPromise,
   ])
   const cancelled = Boolean(signal?.aborted)
   const incomplete = !cancelled && !targetChecks.length
   const checks = [localCheck]
+  if (follow && [effective.httpProxy, effective.httpsProxy].some(raw => {
+    const url = raw && URL.parse(raw)
+    return url && (url.username || url.password || url.search || url.hash || url.pathname !== '/')
+  })) checks.push({
+    id: 'proxy-privacy', labelKey: 'diag.targets.proxyPrivacy', status: 'warn', code: 'proxyDetailsOmitted',
+  })
   if (warning || incomplete) checks.push({
     id: 'discovery', labelKey: 'diag.targets.discovery', status: 'warn', code: warning ?? 'noTargets',
   })

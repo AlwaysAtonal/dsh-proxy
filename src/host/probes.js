@@ -124,11 +124,12 @@ async function drainBodyWithSignal(body, signal) {
  */
 export async function probeHttpTarget({ dispatcher, url, timeoutMs, signal }) {
   const target = new URL(url)
+  if (target.username || target.password) throw new Error('Probe target must not include credentials')
   const deadline = createDeadline(timeoutMs, signal)
   try {
     const response = await dispatcher.request({
       origin: target.origin,
-      path: `${target.pathname || '/'}${target.search}`,
+      path: target.pathname || '/',
       method: 'HEAD',
       headers: {
         'user-agent': 'dsh-proxy-diagnostics/1.0',

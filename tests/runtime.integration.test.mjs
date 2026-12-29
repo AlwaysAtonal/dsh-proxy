@@ -14,10 +14,64 @@ const peers = new Map(['@deepseek-ai/schemastery', '@deepseek-ai/dsh-http-proxy'
 const hooks = registerHooks({ resolve(name, context, next) {
   return peers.has(name) ? { url: peers.get(name), shortCircuit: true } : next(name, context)
 } })
-const { ProxyRuntime } = await import('../index.js')
+const { ProxyRuntime, apply } = await import('../index.js')
 hooks.deregister()
 
 const manual = { ...CONFIG_DEFAULTS, mode: 'manual', port: 8123 }
+
+test('Host endpoints validate cleared numbers, redact errors, save and reset through the Loader event', async t => {
+  const routes = new Map()
+  const fields = { ...CONFIG_DEFAULTS }
+  const profile = { packageManager: { env: {} } }
+  let notify
+  let fail = false
+  const editor = { async edit(_, change) {
+    if (fail) throw new Error('save https://user:DEMO@fixture.invalid/path?key=DEMO failed')
+    Object.assign(fields, change(fields))
+    notify()
+  } }
+  const ctx = {
+    fiber: { entry: {} },
+    get: key => ({ profileContext: profile, configEditor: editor })[key],
+    effect(factory) { t.after(factory()) },
+    on(name, callback) { assert.equal(name, 'loader/volatile-update'); notify = callback },
+    inject([service], register) {
+      if (service === 'connection') register({ connection: { fetch: { register: route => routes.set(route.path, route) } } })
+    },
+  }
+  await apply(ctx, fields)
+  async function request(path, config, status = 200) {
+    const url = `/api/dsh-proxy/${path}`
+    const route = routes.get(url)
+    const response = await route.fetch(new Request(`http://localhost${url}`, {
+      method: route.methods[0], body: path === 'state' ? undefined : JSON.stringify({ config }),
+    }))
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
+  const initial = await request('state')
+  assert.equal(initial.value.plugin.version, createRequire(import.meta.url)('../package.json').version)
+  for (const path of ['save', 'test']) {
+    const rejected = await request(path, { ...manual, port: null, timeoutMs: '' }, 400)
+    assert.deepEqual(rejected.error.fields.map(e => e.field), ['port', 'timeoutMs'])
+    assert.equal(fields.mode, 'follow')
+  }
+  fail = true
+  const rejected = await request('save', manual, 500)
+  assert.equal(rejected.error.code, 'SAVE_FAILED')
+  assert.doesNotMatch(JSON.stringify(rejected), /DEMO|user:|key=/)
+  fail = false
+  const saved = await request('save', manual)
+  assert.equal(saved.value.runtime.installerOverlayApplied, true)
+  assert.equal(profile.packageManager.env.HTTPS_PROXY, 'http://127.0.0.1:8123')
+  profile.packageManager.env.HTTPS_PROXY = 'http://127.0.0.1:9000'
+  assert.equal((await request('state')).value.runtime.installerOverlayApplied, false)
+  const reset = await request('reset')
+  assert.equal(reset.value.config.mode, 'follow')
+  assert.deepEqual(profile.packageManager.env, { HTTPS_PROXY: 'http://127.0.0.1:9000' })
+})
+
 function fixture(t, { failRestore = false, startup = false } = {}) {
   let stored = { ...(startup ? manual : CONFIG_DEFAULTS), other: 'retained' }
   const fields = Object.fromEntries(Object.keys(CONFIG_DEFAULTS).map(k => [k, { get: () => stored[k] }]))

@@ -11,6 +11,8 @@ function safeHttpUrl(raw) {
     const url = new URL(raw.trim())
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
     if (url.username !== '' || url.password !== '') return null
+    url.search = ''
+    url.hash = ''
     return url.href
   } catch {
     return null
@@ -52,8 +54,7 @@ async function registryCandidate(ctx, timeoutMs, signal, onTimeout) {
     try {
       const registries = await boundedDiscovery(() => manager.registries(), timeoutMs, signal, onTimeout)
       const ordered = [
-        registries?.resolved,
-        registries?.registry,
+        registries?.registry ?? registries?.resolved,
         ...(Array.isArray(registries?.fallbackRegistries) ? registries.fallbackRegistries : []),
       ]
       for (const item of ordered) {

@@ -15,6 +15,7 @@ import {
   proxyEndpointsOf,
   readConfigFields,
   redactProxyUrl,
+  sanitizeText,
   safeTargetLabel,
   snapshotProxyEnv,
 } from '../src/core/config.js'
@@ -67,6 +68,10 @@ test('invalid values are rejected field by field', () => {
     [{ mode: 'manual', host: '' }, 'host', 'hostRequired'],
     [{ mode: 'manual', host: '192.168.1.20' }, 'host', 'proxyMustBeLoopback'],
     [{ mode: 'manual', port: 0 }, 'port', 'invalidPort'],
+    [{ mode: 'manual', port: null }, 'port', 'invalidPort'],
+    [{ mode: 'manual', port: '' }, 'port', 'invalidPort'],
+    [{ mode: 'manual', timeoutMs: null }, 'timeoutMs', 'invalidTimeout'],
+    [{ mode: 'manual', timeoutMs: '' }, 'timeoutMs', 'invalidTimeout'],
     [{ mode: 'manual', port: 70000 }, 'port', 'invalidPort'],
     [{ mode: 'manual', port: 7890.5 }, 'port', 'invalidPort'],
     [{ mode: 'manual', timeoutMs: 500 }, 'timeoutMs', 'invalidTimeout'],
@@ -143,6 +148,10 @@ test('follow and direct describe their actual policy without leaking credentials
   assert.equal(described.noProxy, baseline.policy.noProxy)
   assert.equal(redactProxyUrl('http://alice:secret@localhost:7890'), 'http://***:***@localhost:7890')
   assert.equal(redactProxyUrl('not a url'), '(configured proxy)')
+  assert.equal(redactProxyUrl('https://demo:pw@localhost:8443/private?token=DEMO#secret'), 'https://***:***@localhost:8443')
+  assert.equal(sanitizeText('error https://demo:pw@localhost/private?token=DEMO#secret failed'), 'error https://***@localhost failed')
+  assert.doesNotMatch(sanitizeText('Proxy-Authorization: Basic DEMO Authorization: Bearer DEMO /v1?token=DEMO'), /DEMO/)
+  assert.doesNotMatch(describeEffective({ ...follow, noProxy: 'ok,https://demo:pw@localhost?token=DEMO' }).noProxy, /DEMO|pw/)
   assert.equal(safeTargetLabel('https://user:pass@example.com/a?secret=1'), 'https://example.com')
 
   const direct = buildEffectiveConfig(normalizeConfig({ mode: 'direct' }).config, baseline)

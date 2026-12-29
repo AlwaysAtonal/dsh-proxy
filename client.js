@@ -86,11 +86,12 @@ window.__ModuleLoader__.load({
       'current.installer.follow': '跟随启动环境，不接管安装器环境',
       'current.installer.unavailable': '未同步到插件安装器',
       'current.installer.none': '当前 Host 未提供内置包管理器',
-      'current.restart': '已修改运行中的代理。DSH 内置请求和安装器已切换；如果社区插件市场仍使用旧代理，请完全重启 DSH。',
+      'current.restart': 'Host 代理策略已变更。请查看安装器同步状态。如果社区插件市场仍使用旧代理，请完全重启 DSH。',
       'warning.title': '需要注意',
       'warning.installerOverlayUnavailable': 'DSH 的插件安装器环境不可写，无法强制同步新代理。请重启 DSH 或检查现有代理配置。',
       'warning.installerRestoreFailed': '插件安装器环境已被其他设置接管，或其恢复操作失败。本插件没有覆盖外部值；请检查并重启 DSH 以确认安装器设置。',
-      'warning.launchProxyMayOverrideChildren': 'DSH 启动时已设置过旧的代理变量。当前 Host 与插件安装器已切换到新设置，但部分由工具启动的普通子进程可能仍读取启动时的代理。',
+      'warning.launchProxyMayOverrideChildren': 'DSH 启动时已设置代理变量。部分工具启动的子进程可能继续使用原代理。',
+      'warning.processEnvConflict': '其他组件修改了 Host 的代理环境变量。已保留外部修改，部分子进程的网络路径可能与 Host 不同。',
       'warning.proxyLibraryDiagnostic': 'DSH 代理模块报告了一条诊断。',
       'warning.invalidStoredConfig': '已保存的配置无效。请检查当前生效设置，重新保存或恢复默认。',
       'warning.storedConfigDiverged': '已保存的设置可能与当前生效设置不一致。请重新保存或恢复默认。',
@@ -115,6 +116,8 @@ window.__ModuleLoader__.load({
       'test.empty': '还没有检测结果。',
       'diag.targets.localProxy': '本地代理端口',
       'diag.targets.discovery': '获取检测目标',
+      'diag.targets.proxyPrivacy': '启动代理隐私设置',
+      'diag.codes.proxyDetailsOmitted': '本次检测仅使用代理协议、主机和端口。需要认证的代理可能拒绝检测请求。',
       'diag.codes.discoveryTimeout': '读取服务配置超时，部分检测目标可能使用默认地址。',
       'diag.codes.discoveryFailed': '无法读取服务配置，部分检测目标可能使用默认地址。',
       'diag.codes.noTargets': '没有可用的网络检测目标。',
@@ -240,11 +243,12 @@ window.__ModuleLoader__.load({
       'current.installer.follow': 'Following launch environment; installer unchanged',
       'current.installer.unavailable': 'Not synced to the plugin installer',
       'current.installer.none': 'This Host provides no bundled package manager',
-      'current.restart': 'The running proxy changed. Built-in DSH requests and the installer switched; if the community plugin market still uses the old proxy, fully restart DSH.',
+      'current.restart': 'The Host proxy policy changed. Check installer sync above. Restart DSH if the community market still uses the old proxy.',
       'warning.title': 'Needs attention',
       'warning.installerOverlayUnavailable': 'DSH plugin installer environment is not writable, so the new proxy could not be forced for installs. Restart DSH or review existing proxy settings.',
       'warning.installerRestoreFailed': 'The plugin installer environment was taken over by another setting or could not be restored. This plugin did not overwrite the external value; review installer settings and restart DSH.',
-      'warning.launchProxyMayOverrideChildren': 'DSH had older proxy variables at launch. This Host and plugin installer switched, but some ordinary child processes launched by tools may still read the launch-time proxy.',
+      'warning.launchProxyMayOverrideChildren': 'DSH had proxy variables at launch. Some child processes started by tools may still use the launch-time proxy.',
+      'warning.processEnvConflict': 'Another component changed the Host proxy environment. Its changes were kept. Some child processes may now use a different route from the Host.',
       'warning.proxyLibraryDiagnostic': 'The DSH proxy module reported a diagnostic.',
       'warning.invalidStoredConfig': 'The saved configuration is invalid. Review the active settings, then save again or restore defaults.',
       'warning.storedConfigDiverged': 'Saved settings may differ from the active ones. Save again or restore defaults.',
@@ -269,6 +273,8 @@ window.__ModuleLoader__.load({
       'test.empty': 'No test results yet.',
       'diag.targets.localProxy': 'Local proxy port',
       'diag.targets.discovery': 'Network target discovery',
+      'diag.targets.proxyPrivacy': 'Launch proxy privacy',
+      'diag.codes.proxyDetailsOmitted': 'This test uses only the proxy scheme, host and port. Proxies that require authentication may reject it.',
       'diag.codes.discoveryTimeout': 'Service discovery timed out. Some checks may use default addresses.',
       'diag.codes.discoveryFailed': 'Service settings were unavailable. Some checks may use default addresses.',
       'diag.codes.noTargets': 'No usable network targets were found.',
@@ -473,7 +479,7 @@ window.__ModuleLoader__.load({
 
     function candidateFromForm(form) {
       const asNumber = value => {
-        if (value === '' || value === null || value === undefined) return null
+        if (value === '' || value === null || value === undefined) return ''
         const number = Number(value)
         return Number.isFinite(number) ? number : value
       }
@@ -625,7 +631,7 @@ window.__ModuleLoader__.load({
       const passedCount = checks.filter(check => check && check.status === 'pass').length
       const warningCount = checks.filter(check => check && check.status === 'warn').length
       const failedCount = checks.filter(check => check && check.status === 'fail').length
-      const incomplete = result.incomplete || !checks.some(check => check && !['installer', 'local-proxy', 'discovery'].includes(check.id) && check.status !== 'skip')
+      const incomplete = result.incomplete || !checks.some(check => check && !['installer', 'local-proxy', 'discovery', 'proxy-privacy'].includes(check.id) && check.status !== 'skip')
       const hasFailures = failedCount > 0 || result.ok === false
       const hasWarnings = warningCount > 0
       const summaryKey = incomplete ? 'test.incomplete' : hasFailures ? 'test.failed' : hasWarnings ? 'test.warn' : 'test.ok'
@@ -720,8 +726,18 @@ window.__ModuleLoader__.load({
       const [testResult, setTestResult] = React.useState(null)
       const [confirmReset, setConfirmReset] = React.useState(false)
       const testAbort = React.useRef(null)
+      const page = React.useRef(null)
       React.useEffect(() => () => testAbort.current?.abort(), [])
       const busy = savingAction !== null || testing
+      React.useEffect(() => {
+        if (busy || !feedback?.fields?.length || !page.current) return
+        const invalid = page.current.querySelectorAll('[aria-invalid="true"]')
+        for (const input of invalid) {
+          const advanced = input.closest('details')
+          if (advanced) advanced.open = true
+        }
+        invalid[0]?.focus()
+      }, [feedback, busy])
       const summaryView = props && props.view === 'summary'
       const activeLocale = locale && typeof locale.getSnapshot === 'function' ? locale.getSnapshot().active : ''
       const localeTag = String(activeLocale || 'en').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US'
@@ -893,7 +909,7 @@ window.__ModuleLoader__.load({
           }), 'host'),
           field('dsh-proxy-port', 'port', h('input', {
             id: 'dsh-proxy-port', className: 'dsh-proxy-input', type: 'number', inputMode: 'numeric',
-            min: 1, max: 65535, step: 1, value: form.port, placeholder: t('portPlaceholder'), disabled: busy,
+            min: 1, max: 65535, step: 1, required: true, value: form.port, placeholder: t('portPlaceholder'), disabled: busy,
             ...fieldA11y('port', 'dsh-proxy-manual-hint'),
             onChange: event => updateField('port', event.target.value),
           }), 'port'),
@@ -924,7 +940,7 @@ window.__ModuleLoader__.load({
             h('p', { id: 'dsh-proxy-bypass-hint', className: 'dsh-proxy-hint' }, t('bypassHint')),
             field('dsh-proxy-timeout', 'timeout', h('input', {
               id: 'dsh-proxy-timeout', className: 'dsh-proxy-input', type: 'number', inputMode: 'numeric',
-              min: 1000, max: 60000, step: 500, value: form.timeoutMs, disabled: busy,
+              min: 1000, max: 60000, step: 1, required: true, value: form.timeoutMs, disabled: busy,
               ...fieldA11y('timeoutMs', 'dsh-proxy-timeout-hint'),
               onChange: event => updateField('timeoutMs', event.target.value),
             }), 'timeoutMs'),
@@ -943,7 +959,7 @@ window.__ModuleLoader__.load({
 
       return h(React.Fragment, null,
         h('style', null, CSS),
-        h('section', { className: 'dsh-proxy-page', 'aria-busy': loadState.status === 'loading' || busy },
+        h('section', { ref: page, className: 'dsh-proxy-page', 'aria-busy': loadState.status === 'loading' || busy },
           h('header', { className: 'dsh-proxy-head' },
             h('div', null,
               h('h3', { className: 'dsh-proxy-title' }, t('title')),

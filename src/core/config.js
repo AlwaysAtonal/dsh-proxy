@@ -176,7 +176,7 @@ export function normalizeConfig(input = {}) {
   const host = hostError === null ? hostCandidate : CONFIG_DEFAULTS.host
   if (manualActive && hostError !== null) addError('host', hostError)
 
-  const portCandidate = normalizeInteger(value('port'))
+  const portCandidate = normalizeInteger(raw.port === undefined ? CONFIG_DEFAULTS.port : raw.port)
   const portValid = portCandidate !== null && portCandidate >= 1 && portCandidate <= 65535
   const port = portValid ? portCandidate : CONFIG_DEFAULTS.port
   if (manualActive && !portValid) addError('port', 'invalidPort')
@@ -207,7 +207,7 @@ export function normalizeConfig(input = {}) {
   const bypassResult = parseBypassList(value('bypass'))
   if (!bypassResult.ok && manualActive) addError('bypass', bypassResult.code)
 
-  const timeoutCandidate = normalizeInteger(value('timeoutMs'))
+  const timeoutCandidate = normalizeInteger(raw.timeoutMs === undefined ? CONFIG_DEFAULTS.timeoutMs : raw.timeoutMs)
   const timeoutValid = timeoutCandidate !== null && timeoutCandidate >= 1000 && timeoutCandidate <= 60000
   const timeoutMs = timeoutValid ? timeoutCandidate : CONFIG_DEFAULTS.timeoutMs
   if (manualActive && !timeoutValid) addError('timeoutMs', 'invalidTimeout')
@@ -268,6 +268,10 @@ export function redactProxyUrl(value) {
   if (typeof value !== 'string' || value.trim() === '') return ''
   try {
     const url = new URL(value.trim())
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '(configured proxy)'
+    url.pathname = '/'
+    url.search = ''
+    url.hash = ''
     if (url.username !== '' || url.password !== '') {
       url.username = url.username === '' ? '' : '***'
       url.password = url.password === '' ? '' : '***'
@@ -276,6 +280,29 @@ export function redactProxyUrl(value) {
   } catch {
     return '(configured proxy)'
   }
+}
+
+/** Error messages from transports and the editor can embed a full endpoint. */
+export function sanitizeText(value, limit = 320) {
+  return String(value ?? '')
+    .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s<>"']+/gi, raw => {
+      try {
+        const url = new URL(raw)
+        if (!url.host) return '[redacted URL]'
+        return `${url.protocol}//${url.username || url.password ? '***@' : ''}${url.host}`
+      } catch { return '[redacted URL]' }
+    })
+    .replace(/\?[^\s<>"']+/g, '?…')
+    .replace(/\b((?:proxy-)?authorization\s*:\s*)(?:(?:basic|bearer)\s+)?[^\s,]+/gi, '$1***')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
+export function describeBypass(value) {
+  return String(value ?? '').split(/[,\s]+/).filter(Boolean)
+    .map(token => BYPASS_TOKEN.test(token) ? token : '…').join(',')
 }
 
 /** Only expose protocol and host of a probe target; never userinfo or query strings. */
@@ -336,7 +363,7 @@ export function describeEffective(effective) {
     source: effective.source,
     httpProxy: redactProxyUrl(effective.httpProxy),
     httpsProxy: redactProxyUrl(effective.httpsProxy),
-    noProxy: effective.noProxy === '*' ? '*' : (effective.noProxy || ''),
+    noProxy: describeBypass(effective.noProxy),
     loopbackAlwaysDirect: true,
   }
 }

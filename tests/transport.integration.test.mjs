@@ -273,3 +273,44 @@ test('real DSH transport: runtime switching, installer env, stream continuity an
     await proxyB.close()
   }
 })
+
+test('real DSH transport: preserve externally edited fields across synchronous dispatcher writes', async () => {
+  const transport = await loadInstalledPackage('@deepseek-ai/dsh-http-proxy')
+  const original = snapshotProxyEnv(process.env)
+  const launch = 'http://127.0.0.1:7900'
+  const external = 'http://127.0.0.1:7902'
+  let stopLauncher
+  let controller
+  try {
+    clearProxyEnv(process.env)
+    process.env.HTTPS_PROXY = launch
+    stopLauncher = await transport.installProxyFromEnvironment(envLookupOf({ HTTPS_PROXY: launch }), assert.fail)
+    controller = new ProxyController({ transport })
+    const target = new URL('https://fixture.invalid/')
+    await controller.apply({ mode: 'manual', port: 7901 })
+    process.env.HTTPS_PROXY = external
+    delete process.env.NO_PROXY
+    const direct = await controller.apply({ mode: 'direct' })
+    assert.ok(direct.warnings.some(item => item.code === 'processEnvConflict'))
+    assert.equal(transport.proxyRouteFor(target).proxied, false)
+    assert.equal(process.env.HTTPS_PROXY, external)
+    assert.equal(process.env.NO_PROXY, undefined)
+    assert.equal(process.env.HTTP_PROXY, '')
+
+    await controller.apply({ mode: 'manual', port: 7903 })
+    assert.equal(transport.proxyRouteFor(target).proxy, 'http://127.0.0.1:7903')
+    assert.equal(process.env.HTTPS_PROXY, external)
+    assert.equal(process.env.HTTP_PROXY, 'http://127.0.0.1:7903')
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:7904'
+    await controller.dispose()
+    controller = null
+    assert.equal(transport.proxyRouteFor(target).proxy, launch)
+    assert.equal(process.env.HTTPS_PROXY, 'http://127.0.0.1:7904')
+    assert.equal(process.env.NO_PROXY, undefined)
+    assert.equal(process.env.HTTP_PROXY, undefined)
+  } finally {
+    await controller?.dispose()
+    await stopLauncher?.()
+    applyEnvOverlay(process.env, original)
+  }
+})

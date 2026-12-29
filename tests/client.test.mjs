@@ -244,6 +244,11 @@ test('settings page loads state, edits manual fields, shows diagnostics and hand
     if (url === 'api/dsh-proxy/state' && options.method === 'GET') return jsonResponse(makeState(initialConfig))
     const body = options.body ? JSON.parse(options.body) : {}
     if (url === 'api/dsh-proxy/test') {
+      if (body.config.port === '' && body.config.timeoutMs === '') {
+        return apiError('INVALID_CONFIG', 'Missing fields', [
+          { field: 'port', code: 'invalidPort' }, { field: 'timeoutMs', code: 'invalidTimeout' },
+        ])
+      }
       if (slowTest) {
         return await new Promise((resolve, reject) => {
           const abort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
@@ -324,6 +329,24 @@ test('settings page loads state, edits manual fields, shows diagnostics and hand
     let portInput
     walk(current, node => { if (node.type === 'input' && node.props.id === 'dsh-proxy-port') portInput = node })
     assert.ok(portInput)
+    assert.equal(portInput.props.required, true)
+    let timeoutInput
+    walk(current, node => { if (node.props?.id === 'dsh-proxy-timeout') timeoutInput = node })
+    assert.equal(timeoutInput.props.required, true)
+    assert.equal(timeoutInput.props.step, 1)
+    portInput.props.onChange({ target: { value: '' } })
+    timeoutInput.props.onChange({ target: { value: '' } })
+    current = await waitFor(root => {
+      let count = 0
+      walk(root, node => { if (node.props?.type === 'number' && node.props.value === '') count++ })
+      return count === 2
+    })
+    let emptyButton
+    walk(current, node => { if (node.type === 'button' && textOf(node) === 'Test connection') emptyButton = node })
+    emptyButton.props.onClick()
+    current = await waitFor(root => textOf(root).includes('Must be an integer from 1000 to 60000'))
+    assert.match(textOf(current), /Must be an integer from 1 to 65535/)
+    timeoutInput.props.onChange({ target: { value: '8000' } })
     portInput.props.onChange({ target: { value: '7891' } })
     current = await waitFor(root => {
       let value

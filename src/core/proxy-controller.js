@@ -13,12 +13,14 @@ import {
   buildEffectiveConfig,
   childOverlayForEffective,
   configSignature,
+  describeBypass,
   describeEffective,
   envLookupOf,
   normalizeConfig,
   policyEnvironmentFor,
   readConfigFields,
   redactProxyUrl,
+  sanitizeText,
   snapshotProxyEnv,
 } from './config.js'
 
@@ -31,24 +33,21 @@ export class ProxyConfigError extends Error {
   }
 }
 
-function sanitizeText(text) {
-  return String(text ?? '')
-    .replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 320)
-}
-
 /**
  * Snapshot launcher state before this plugin changes anything.
  * `transport.proxyRouteFor` reads the launcher's already-installed policy.
  */
 export function captureBaseline({ processEnv, transport, packageManager }) {
   const env = snapshotProxyEnv(processEnv)
-  const route = raw => {
+  // Ask the active policy about a hostname outside the user's bypass list.
+  // proxyRouteFor is a pure lookup and does not issue a network request.
+  const noProxy = processEnv.no_proxy || processEnv.NO_PROXY || ''
+  const bypass = new Set(noProxy.toLowerCase().split(/[,\s]+/).map(token => token.replace(/^\*?\./, '').split(':')[0]))
+  let suffix = 0
+  while (bypass.has(`dsh-proxy-${suffix}`)) suffix++
+  const route = scheme => {
     try {
-      const result = transport.proxyRouteFor(new URL(raw))
+      const result = transport.proxyRouteFor(new URL(`${scheme}://dsh-proxy-${suffix}/`))
       return result.proxied ? result.proxy : null
     } catch {
       return null
@@ -57,67 +56,124 @@ export function captureBaseline({ processEnv, transport, packageManager }) {
   return {
     env,
     policy: {
-      httpProxy: route('http://dsh-proxy.invalid/'),
-      httpsProxy: route('https://dsh-proxy.invalid/'),
-      noProxy: processEnv.no_proxy ?? processEnv.NO_PROXY ?? '',
+      httpProxy: route('http'),
+      httpsProxy: route('https'),
+      noProxy,
     },
     packageManager: packageManager ?? null,
   }
 }
 
-/**
- * A narrow adapter over profileContext.packageManager.env. It restores the
- * original object/keys exactly; if that object is frozen it tries replacing
- * the env property if the package-manager descriptor is mutable.
- */
-export function createInstallerEnvHandle(packageManager) {
+/** Track only the fields we wrote. A later external edit releases that field
+ * for the rest of this activation, including during rollback and refresh. */
+class EnvOverlay {
+  constructor(env) {
+    this.env = env
+    this.owned = new Map()
+    this.external = new Set()
+  }
+
+  intact() {
+    for (const [key, { written }] of this.owned) {
+      if (this.env[key] !== written) {
+        this.external.add(key)
+        this.owned.delete(key)
+      }
+    }
+    return this.external.size === 0
+  }
+
+  apply(values) {
+    this.intact()
+    const overlay = Object.fromEntries(Object.entries(values).filter(([key]) => !this.external.has(key)))
+    const before = snapshotProxyEnv(this.env)
+    if (!applyEnvOverlay(this.env, overlay)) return false
+    for (const key of Object.keys(overlay)) this.record(key, before[key])
+    return true
+  }
+
+  record(key, previous) {
+    const original = this.owned.has(key) ? this.owned.get(key).original : previous
+    this.owned.set(key, { original, written: this.env[key] })
+  }
+
+  // DSH publishes and restores process.env synchronously, before its first
+  // await. Protect external fields on both edges, without waiting for streams.
+  aroundTransport(change) {
+    this.intact()
+    const before = snapshotProxyEnv(this.env)
+    try {
+      return change()
+    } finally {
+      const preserve = {}
+      for (const [key, value] of Object.entries(before)) {
+        if (this.external.has(key)) {
+          if (this.env[key] !== value) preserve[key] = value
+        } else {
+          this.record(key, value)
+        }
+      }
+      applyEnvOverlay(this.env, preserve)
+    }
+  }
+
+  restore() {
+    const intact = this.intact()
+    const restore = {}
+    for (const [key, { original }] of this.owned) {
+      if (this.env[key] !== original) restore[key] = original
+    }
+    if (!applyEnvOverlay(this.env, restore)) return false
+    this.owned.clear()
+    return intact
+  }
+}
+
+/** Desktop may provide a frozen env on a writable package-manager descriptor. */
+export function createInstallerEnvHandle(packageManager, profileContext) {
   if (!packageManager || !packageManager.env || typeof packageManager.env !== 'object') return null
   const originalEnv = packageManager.env
-  const originalSnapshot = snapshotProxyEnv(originalEnv)
-  let replaced = false
-  let replacement = null
+  let tracked = new EnvOverlay(originalEnv)
+  const current = () => (!profileContext || profileContext.packageManager === packageManager)
+    && packageManager.env === tracked.env
+  const replaceable = () => {
+    const descriptor = Object.getOwnPropertyDescriptor(packageManager, 'env')
+    return descriptor ? Boolean(descriptor.writable || descriptor.set) : Object.isExtensible(packageManager)
+  }
 
   return {
     get available() { return true },
     get originalEnv() { return originalEnv },
     canWrite() {
-      if (replaced) return packageManager.env === replacement && !Object.isFrozen(replacement)
-      return packageManager.env === originalEnv && (!Object.isFrozen(originalEnv) || Object.isExtensible(packageManager))
+      return current() && tracked.intact() && (!Object.isFrozen(tracked.env) || replaceable())
     },
     apply(overlay) {
-      if (replaced && packageManager.env !== replacement) return false
-      const active = replaced ? replacement : originalEnv
-      if (packageManager.env !== active) return false
-      if (!Object.isFrozen(active) && applyEnvOverlay(active, overlay)) return true
-      if (replaced) return false
-      const next = { ...originalEnv }
-      for (const [key, value] of Object.entries(overlay)) {
-        if (value === undefined) delete next[key]
-        else next[key] = value
-      }
+      if (!current()) return false
+      if (!Object.isFrozen(tracked.env) && tracked.apply(overlay)) return tracked.intact()
+      if (tracked.env !== originalEnv || tracked.owned.size || !tracked.intact() || !replaceable()) return false
+      const next = new EnvOverlay({ ...originalEnv })
+      if (!next.apply(overlay)) return false
       try {
-        packageManager.env = next
-        replaced = true
-        replacement = next
-        return true
+        packageManager.env = next.env
+        tracked = next
+        return current()
       } catch {
         return false
       }
     },
     restore() {
-      if (replaced) {
-        if (packageManager.env !== replacement) return false
-        try {
-          packageManager.env = originalEnv
-          replaced = false
-          replacement = null
-          return true
-        } catch {
-          return false
-        }
+      if (!current() || !tracked.restore()) return false
+      if (tracked.env === originalEnv) return true
+      // Keep the replacement when another owner added unrelated values to it.
+      if (Object.keys(tracked.env).length !== Object.keys(originalEnv).length
+        || Object.keys(originalEnv).some(key => tracked.env[key] !== originalEnv[key])) return false
+      try {
+        packageManager.env = originalEnv
+        tracked = new EnvOverlay(originalEnv)
+        return current()
+      } catch {
+        return false
       }
-      if (packageManager.env !== originalEnv) return false
-      return applyEnvOverlay(originalEnv, originalSnapshot)
     },
   }
 }
@@ -137,9 +193,12 @@ export function createCliPackageManagerHandle(profileContext, getPluginManager) 
   } else if (!Object.isExtensible(profileContext)) {
     return null
   }
-  let injected = false
-  let injectedValue = null
+  let injected = null
   let ownershipLost = false
+  const current = () => injected && profileContext.packageManager === injected.value
+    && injected.value.env === injected.tracked.env && injected.value.command === injected.command
+    && injected.value.args === injected.args && injected.args.length === 0
+    && Object.keys(injected.value).length === 3
   const managerOf = () => {
     try {
       return typeof getPluginManager === 'function' ? getPluginManager() : null
@@ -153,53 +212,55 @@ export function createCliPackageManagerHandle(profileContext, getPluginManager) 
     canWrite() {
       const manager = managerOf()
       if (typeof manager?.pnpmCommand !== 'string' || manager.pnpmCommand.trim() === '') return false
-      if (ownershipLost && profileContext.packageManager !== undefined) return false
-      return profileContext.packageManager === undefined || profileContext.packageManager === injectedValue
+      return injected ? current() && injected.command === manager.pnpmCommand && injected.tracked.intact()
+        : profileContext.packageManager === undefined && (original ? original.writable : Object.isExtensible(profileContext))
     },
     apply(overlay) {
       const manager = managerOf()
       const command = manager?.pnpmCommand
       if (typeof command !== 'string' || command.trim() === '') return false
-      if (profileContext.packageManager !== undefined && profileContext.packageManager !== injectedValue) return false
-      ownershipLost = false
-      const env = {}
-      for (const [key, value] of Object.entries(overlay || {})) {
-        if (value !== undefined) env[key] = value
+      if (injected) {
+        if (!current()) return false
+        if (injected.command !== command) {
+          try {
+            injected.value.command = command
+            injected.command = command
+          } catch {
+            return false
+          }
+        }
+        return injected.tracked.apply(overlay) && injected.tracked.intact()
       }
+      if (profileContext.packageManager !== undefined) return false
+      const tracked = new EnvOverlay({})
+      if (!tracked.apply(overlay)) return false
       try {
-        const next = { command, args: [], env }
-        profileContext.packageManager = next
-        injected = true
-        injectedValue = next
-        return true
+        const value = { command, args: [], env: tracked.env }
+        profileContext.packageManager = value
+        injected = { value, tracked, command, args: value.args }
+        ownershipLost = false
+        return current()
       } catch {
         return false
       }
     },
     restore() {
-      if (injected) {
-        // Another owner replaced the value. Never delete or restore over it.
-        if (profileContext.packageManager !== injectedValue) {
-          injected = false
-          injectedValue = null
-          ownershipLost = true
-          return false
-        }
-        try {
-          if (original !== undefined) Object.defineProperty(profileContext, 'packageManager', original)
-          else delete profileContext.packageManager
-          injected = false
-          injectedValue = null
-          ownershipLost = false
-          return true
-        } catch {
-          // Leave the descriptor for a later retry on unload if this Host forbids restoring it.
-          return false
-        }
+      if (!injected) return !ownershipLost
+      const sameEnv = profileContext.packageManager === injected.value && injected.value.env === injected.tracked.env
+      if (!sameEnv || !injected.tracked.restore() || !current() || Object.keys(injected.tracked.env).length) {
+        // Keep another owner's descriptor, including in-place edits to ours.
+        injected = null
+        ownershipLost = true
+        return false
       }
-      // A previous restore could not take ownership back from an external writer.
-      if (ownershipLost) return false
-      return true
+      try {
+        if (original !== undefined) Object.defineProperty(profileContext, 'packageManager', original)
+        else delete profileContext.packageManager
+        injected = null
+        return true
+      } catch {
+        return false
+      }
     },
   }
 }
@@ -221,9 +282,8 @@ function diagnosticsWarning(code, message) {
 export class ProxyController {
   constructor({ transport, processEnv = process.env, packageManager, baseline, installer }) {
     this.transport = transport
-    this.processEnv = processEnv
     this.baseline = baseline ?? captureBaseline({ processEnv, transport, packageManager })
-    this.baselineProcessEnv = snapshotProxyEnv(processEnv)
+    this.processOverlay = new EnvOverlay(processEnv)
     this.installer = installer === undefined ? createInstallerEnvHandle(packageManager) : installer
     this.queue = Promise.resolve()
     this.disposeLayer = null
@@ -236,6 +296,7 @@ export class ProxyController {
     this.changedAtRuntime = false
     this.lastAppliedAt = null
     this.installerOverlayApplied = false
+    this.installerTouched = false
     this.installerRestoreFailed = false
     this.libraryDiagnostics = []
     this.warnings = []
@@ -265,10 +326,23 @@ export class ProxyController {
   }
 
   _restoreEnvironment() {
-    const processRestored = applyEnvOverlay(this.processEnv, this.baselineProcessEnv)
-    const installerRestored = this.installer ? this.installer.restore() !== false : true
-    this.installerRestoreFailed = !installerRestored
-    return processRestored && installerRestored
+    this.processOverlay.restore()
+    this._restoreInstaller()
+  }
+
+  _restoreInstaller() {
+    if (this.installerTouched) {
+      this.installerRestoreFailed = this.installer.restore() === false
+      this.installerTouched = this.installerRestoreFailed
+    }
+    this.installerOverlayApplied = false
+  }
+
+  _applyInstaller(effective) {
+    if (!this.installer || effective.mode === 'follow') return
+    this.installerTouched = true
+    this.installerOverlayApplied = this.installer.apply(childOverlayForEffective(effective))
+    if (this.installerOverlayApplied) this.installerRestoreFailed = false
   }
 
   async _safeRemoveLayer() {
@@ -327,7 +401,7 @@ export class ProxyController {
     const previousConfig = this.currentConfig
     try {
       this._retireLayer()
-      this._restoreEnvironment()
+      this.processOverlay.restore()
       this.libraryDiagnostics = []
       const effective = buildEffectiveConfig(config, this.baseline)
 
@@ -335,7 +409,7 @@ export class ProxyController {
         const lookupRecord = config.mode === 'direct'
           ? {}
           : policyEnvironmentFor(config, effective)
-        const disposeLayer = await this.transport.installProxyFromEnvironment(
+        const disposeLayer = await this.processOverlay.aroundTransport(() => this.transport.installProxyFromEnvironment(
           envLookupOf(lookupRecord),
           message => {
             const text = sanitizeText(message)
@@ -343,22 +417,17 @@ export class ProxyController {
               this.libraryDiagnostics.push(diagnosticsWarning('proxyLibraryDiagnostic', text))
             }
           },
-        )
-        this.disposeLayer = disposeLayer
-        if (!applyEnvOverlay(this.processEnv, childOverlayForEffective(effective))) {
+        ))
+        this.disposeLayer = () => this.processOverlay.aroundTransport(disposeLayer)
+        if (!this.processOverlay.apply(childOverlayForEffective(effective))) {
           throw new Error('Could not update the Host process proxy environment')
         }
       }
 
-      if (this.installer) {
-        if (config.mode === 'follow') {
-          this.installerOverlayApplied = false
-        } else {
-          this.installerOverlayApplied = this.installer.apply(childOverlayForEffective(effective))
-        }
-      } else {
-        this.installerOverlayApplied = false
-      }
+      // Observe edits made while transport setup was pending. No await between
+      // releasing the old installer overlay and claiming the new one.
+      this._restoreInstaller()
+      this._applyInstaller(effective)
 
       this.currentConfig = config
       this.currentEffective = effective
@@ -421,7 +490,7 @@ export class ProxyController {
     return {
       httpProxy: redactProxyUrl(this.baseline.policy.httpProxy),
       httpsProxy: redactProxyUrl(this.baseline.policy.httpsProxy),
-      noProxy: this.baseline.policy.noProxy || '',
+      noProxy: describeBypass(this.baseline.policy.noProxy),
       hasLaunchProxy: Boolean(
         this.baseline.policy.httpProxy || this.baseline.policy.httpsProxy
         || this.baseline.env.http_proxy || this.baseline.env.HTTP_PROXY
@@ -436,6 +505,10 @@ export class ProxyController {
     const effective = this.currentEffective
       ? describeEffective(this.currentEffective)
       : describeEffective(buildEffectiveConfig(config, this.baseline))
+    const warnings = this.warnings.map(item => ({ ...item }))
+    const installerOverlayApplied = this.installerOverlayApplied && this.installer.canWrite()
+    if (this.installerOverlayApplied && !installerOverlayApplied) warnings.push(diagnosticsWarning('installerOverlayUnavailable'))
+    if (!this.processOverlay.intact()) warnings.push(diagnosticsWarning('processEnvConflict'))
     return {
       config,
       effective,
@@ -444,13 +517,13 @@ export class ProxyController {
         mode: this.currentConfig?.mode ?? null,
         proxyLayerInstalled: this.disposeLayer !== null,
         installerDetected: this.installer !== null,
-        installerOverlayApplied: this.installerOverlayApplied,
+        installerOverlayApplied,
         changedAtRuntime: this.changedAtRuntime,
         restartRecommended: this.changedAtRuntime && this.currentConfig?.mode !== 'follow',
         lastAppliedAt: this.lastAppliedAt,
       },
       baseline: this.describeBaseline(),
-      warnings: this.warnings.map(item => ({ ...item })),
+      warnings,
     }
   }
 
@@ -481,12 +554,8 @@ export class ProxyController {
   refreshInstallerEnvironment() {
     return this.enqueue(() => {
       if (!this.installer || !this.initialized || !this.currentConfig || !this.currentEffective) return this.state()
-      if (this.currentConfig.mode === 'follow') {
-        this.installerRestoreFailed = this.installer.restore() === false
-        this.installerOverlayApplied = false
-      } else {
-        this.installerOverlayApplied = this.installer.apply(childOverlayForEffective(this.currentEffective))
-      }
+      if (this.currentConfig.mode === 'follow') return this.state()
+      this._applyInstaller(this.currentEffective)
       this._rebuildWarnings()
       return this.state()
     })

@@ -18,6 +18,7 @@ import {
   configSignature,
   normalizeConfig,
   readConfigFields,
+  sanitizeText,
 } from './src/core/config.js'
 import { runDiagnostics } from './src/core/diagnostics.js'
 import {
@@ -30,7 +31,7 @@ import {
 import { probeHttpTarget, probeProxyEndpoint } from './src/host/probes.js'
 import { collectTargets, defaultTargets } from './src/host/targets.js'
 
-const PLUGIN_VERSION = '1.0.1'
+const PLUGIN_VERSION = '1.0.2'
 const REQUEST_BODY_LIMIT = 64 * 1024
 
 export const name = PACKAGE_NAME
@@ -58,12 +59,7 @@ class ApiError extends Error {
 }
 
 function cleanMessage(value, limit = 500) {
-  return String(value ?? '')
-    .replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, limit)
+  return sanitizeText(value, limit)
 }
 
 function jsonResponse(payload, status = 200) {
@@ -156,7 +152,7 @@ export class ProxyRuntime {
     this.transport = { installProxyFromEnvironment, createRouteDispatcher, proxyRouteFor }
     const profileContext = ctx.get('profileContext') ?? null
     this.packageManager = profileContext?.packageManager ?? null
-    const installer = createInstallerEnvHandle(this.packageManager)
+    const installer = createInstallerEnvHandle(this.packageManager, profileContext)
       ?? createCliPackageManagerHandle(profileContext, () => ctx.get('pluginManager'))
     const baseline = captureBaseline({
       processEnv: process.env,

@@ -175,9 +175,10 @@ test('unsupported target URLs and unsafe targets are skipped cleanly', async () 
       },
     },
   })
-  assert.equal(result.ok, true)
-  assert.equal(result.checks.length, 1)
-  assert.equal(closed, 1)
+  assert.equal(result.ok, false)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.checks.at(-1).code, 'noTargets')
+  assert.equal(closed, 0)
 })
 
 test('target discovery is bounded by the probe timeout and stops on cancellation', async () => {
@@ -194,8 +195,9 @@ test('target discovery is bounded by the probe timeout and stops on cancellation
     adapters: makeAdapters(),
   })
   const elapsed = Date.now() - begin
-  assert.equal(result.ok, true)
-  assert.equal(result.checks.length, 1)
+  assert.equal(result.ok, false)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.checks.at(-1).code, 'discoveryTimeout')
   assert.ok(elapsed >= 900 && elapsed < 2400, `discovery waited ${elapsed}ms`)
 
   const controller = new AbortController()
@@ -208,5 +210,41 @@ test('target discovery is bounded by the probe timeout and stops on cancellation
     adapters: makeAdapters(),
   })
   assert.equal(cancelled.checks.length, 1)
+  assert.equal(cancelled.cancelled, true)
+  assert.equal(cancelled.ok, false)
   assert.ok(Date.now() - cancelledStart < 500)
+})
+
+test('fallback targets are still tested and discovery trouble stays visible', async () => {
+  const result = await runDiagnostics({
+    config: normalized({ mode: 'direct' }), baseline: baseline(),
+    adapters: {
+      getTargets() { throw new Error('service unavailable') },
+      fallbackTargets: () => [{ id: 'fallback', url: 'https://target.invalid/' }],
+      createDispatcher: () => ({ close() {} }),
+      probeHttpTarget: () => ({ statusCode: 200 }),
+    },
+  })
+  assert.equal(result.incomplete, false)
+  assert.deepEqual(result.checks.map(c => c.code), ['directMode', 'discoveryFailed', 'ok'])
+})
+
+test('a stalled dispatcher cannot swallow cancellation or erase completed rows', async () => {
+  const cancel = new AbortController()
+  let destroyed = 0
+  const result = await runDiagnostics({
+    config: normalized({ mode: 'direct' }), baseline: baseline(), signal: cancel.signal,
+    adapters: {
+      getTargets: () => ['ready', 'waiting'].map(id => ({ id, url: `https://${id}.invalid/` })),
+      createDispatcher: () => ({ destroy() { destroyed++; return new Promise(() => {}) } }),
+      probeHttpTarget({ url }) {
+        if (url.includes('ready')) return { statusCode: 200 }
+        setImmediate(() => cancel.abort())
+        return new Promise(() => {})
+      },
+    },
+  })
+  assert.equal(destroyed, 1)
+  assert.equal(result.cancelled, true)
+  assert.deepEqual(result.checks.map(c => c.code), ['directMode', 'ok', 'aborted'])
 })

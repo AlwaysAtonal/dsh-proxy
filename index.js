@@ -28,9 +28,9 @@ import {
   createInstallerEnvHandle,
 } from './src/core/proxy-controller.js'
 import { probeHttpTarget, probeProxyEndpoint } from './src/host/probes.js'
-import { collectTargets } from './src/host/targets.js'
+import { collectTargets, defaultTargets } from './src/host/targets.js'
 
-const PLUGIN_VERSION = '1.0.0'
+const PLUGIN_VERSION = '1.0.1'
 const REQUEST_BODY_LIMIT = 64 * 1024
 
 export const name = PACKAGE_NAME
@@ -176,6 +176,7 @@ export class ProxyRuntime {
     this.storedConfigInvalid = false
     this.storedConfigErrors = []
     this.storedConfigDiverged = false
+    this.observedFields = null
     this.queue = Promise.resolve()
     this.ready = this.enqueue(() => this._initialize())
   }
@@ -187,7 +188,9 @@ export class ProxyRuntime {
   }
 
   async _initialize() {
-    const normalized = normalizeConfig(readConfigFields(this.fields))
+    const fields = readConfigFields(this.fields)
+    this.observedFields = configSignature(fields)
+    const normalized = normalizeConfig(fields)
     if (!normalized.ok) {
       this.storedConfigInvalid = true
       this.storedConfigErrors = normalized.errors
@@ -216,6 +219,7 @@ export class ProxyRuntime {
     try {
       await this.controller.apply(normalized.config)
     } catch (error) {
+      this.storedConfigDiverged = true
       this.extraWarnings = [{
         code: 'applyFailedFallback',
         severity: 'error',
@@ -226,14 +230,21 @@ export class ProxyRuntime {
         this.currentConfig = { ...CONFIG_DEFAULTS }
         this.currentSignature = configSignature(this.currentConfig)
       } catch {
-        // Keep the original configuration error; no layer remains installed after controller failure.
+        this._syncFromController()
       }
     }
   }
 
   async _refreshFromFields() {
-    const normalized = normalizeConfig(readConfigFields(this.fields))
+    // The Loader emits during editor.edit(). Its queued notification must not
+    // retry a rejected change just because writing the rollback also failed.
+    const fields = readConfigFields(this.fields)
+    const key = configSignature(fields)
+    if (key === this.observedFields) return this.getState()
+    this.observedFields = key
+    const normalized = normalizeConfig(fields)
     if (!normalized.ok) {
+      this.storedConfigDiverged = false
       this.storedConfigInvalid = true
       this.storedConfigErrors = normalized.errors
       this.extraWarnings = [{
@@ -250,6 +261,7 @@ export class ProxyRuntime {
       && this.controller.initialized
       && this.controller.appliedSignature === signature) {
       this.extraWarnings = []
+      this.storedConfigDiverged = false
       return this.getState()
     }
     try {
@@ -262,6 +274,7 @@ export class ProxyRuntime {
       // Keep the UI aligned with the controller's actual state (which may be
       // a clean uninitialized fallback after a failed rollback).
       this._syncFromController()
+      this.storedConfigDiverged = true
       this.extraWarnings = []
     }
     return this.getState()
@@ -288,12 +301,13 @@ export class ProxyRuntime {
       if (!editor || typeof editor.edit !== 'function' || !entry) {
         throw new ApiError(503, 'CONFIG_UNAVAILABLE', 'Profile configuration editing is not available in this Host')
       }
-      const previous = { ...this.currentConfig }
+      let previous
       try {
-        await editor.edit(entry, current => ({
-          ...(current !== null && typeof current === 'object' ? current : {}),
-          ...candidate,
-        }))
+        await editor.edit(entry, current => {
+          previous = { ...current }
+          return { ...current, ...candidate }
+        })
+        this.observedFields = configSignature(candidate)
       } catch (error) {
         throw new ApiError(500, 'SAVE_FAILED', error?.message ?? 'Could not save proxy configuration')
       }
@@ -307,23 +321,35 @@ export class ProxyRuntime {
         this.storedConfigDiverged = false
         return this.getState()
       } catch (error) {
-        let storedRollbackFailed = false
+        let rollbackWriteFailed = false
         try {
-          await editor.edit(entry, current => ({
-            ...(current !== null && typeof current === 'object' ? current : {}),
-            ...previous,
-          }))
+          await editor.edit(entry, current => {
+            const next = { ...current }
+            const currentFields = readConfigFields(current)
+            for (const key of Object.keys(candidate)) {
+              if (currentFields[key] !== candidate[key]) throw new Error('Proxy settings changed during save')
+              if (Object.hasOwn(previous, key)) next[key] = previous[key]
+              else delete next[key]
+            }
+            return next
+          })
+          this.observedFields = configSignature(readConfigFields(previous))
         } catch {
-          storedRollbackFailed = true
+          // A later external edit still gets its own refresh. Leave the failed
+          // candidate marked as observed until the user explicitly retries.
+          rollbackWriteFailed = true
         }
         // The controller may have restored the previous runtime layer, or it
         // may have fallen back to an uninitialized clean state. Mirror that
         // actual state instead of leaving stale runtime config in the UI.
         this._syncFromController()
         this.extraWarnings = []
-        this.storedConfigInvalid = false
-        this.storedConfigErrors = []
-        this.storedConfigDiverged = storedRollbackFailed
+        const stored = normalizeConfig(readConfigFields(this.fields))
+        this.storedConfigInvalid = !stored.ok
+        this.storedConfigErrors = stored.errors ?? []
+        if (!stored.ok) this.extraWarnings.push({ code: 'invalidStoredConfig', severity: 'warn' })
+        this.storedConfigDiverged = rollbackWriteFailed || !this.controller.initialized || !stored.ok
+          || configSignature(stored.config) !== this.currentSignature
         throw new ApiError(500, 'APPLY_FAILED', error?.message ?? 'Could not apply proxy configuration')
       }
     })
@@ -369,7 +395,10 @@ export class ProxyRuntime {
         createDispatcher: (env, options) => this.transport.createRouteDispatcher(env, options),
         probeProxyEndpoint,
         probeHttpTarget,
-        getTargets: signal => collectTargets(this.ctx, process.env, { signal, timeoutMs: candidate.timeoutMs }),
+        getTargets: (signal, onTimeout) => collectTargets(this.ctx, process.env, {
+          signal, onTimeout, timeoutMs: Math.min(2000, candidate.timeoutMs * 0.8),
+        }),
+        fallbackTargets: () => defaultTargets(process.env),
       },
     })
     const installer = this.controller.installerPreviewCheck(candidate)
@@ -381,8 +410,9 @@ export class ProxyRuntime {
     result.passed = result.checks.filter(item => item.status === 'pass').length
     result.warnings = result.checks.filter(item => item.status === 'warn').length
     result.failed = result.checks.filter(item => item.status === 'fail').length
-    result.ok = result.failed === 0
-    result.saved = configSignature(candidate) === configSignature(this.currentConfig)
+    result.ok = result.ok && result.failed === 0
+    result.saved = !this.storedConfigDiverged && !this.storedConfigInvalid
+      && configSignature(candidate) === configSignature(this.currentConfig)
     return result
   }
 

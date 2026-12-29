@@ -75,29 +75,91 @@ function targetUrlToProbe(raw) {
   }
 }
 
+// Some transports only observe abort after the proxy finishes CONNECT. Race
+// against the deadline too, including setup and cleanup of the private pool.
+async function bounded(timeoutMs, parent, run) {
+  const controller = new AbortController()
+  const signal = controller.signal
+  const cancel = () => controller.abort(new DOMException('Cancelled', 'AbortError'))
+  if (parent?.aborted) cancel()
+  else parent?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), timeoutMs)
+  try {
+    signal.throwIfAborted()
+    const stop = new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+    return await Promise.race([stop, run(signal)])
+  } finally {
+    clearTimeout(timer)
+    parent?.removeEventListener('abort', cancel)
+  }
+}
+
 async function loadTargets(adapters, timeoutMs, signal) {
-  if (typeof adapters.getTargets !== 'function') return []
-  return await new Promise(resolve => {
-    let settled = false
-    let timer
-    const finish = value => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      resolve(Array.isArray(value) ? value : [])
+  let warning
+  const onTimeout = () => { warning = 'discoveryTimeout' }
+  let targets
+  try {
+    targets = await bounded(Math.min(timeoutMs, 2500), signal, scoped => adapters.getTargets?.(scoped, onTimeout))
+  } catch (error) {
+    if (!signal?.aborted) {
+      warning = error.name === 'TimeoutError' ? 'discoveryTimeout' : 'discoveryFailed'
+      targets = adapters.fallbackTargets?.()
     }
-    const onAbort = () => finish([])
-    if (signal?.aborted) {
-      finish([])
-      return
-    }
-    timer = setTimeout(() => finish([]), Math.max(1, Math.min(timeoutMs, 2500)))
-    signal?.addEventListener('abort', onAbort, { once: true })
-    Promise.resolve()
-      .then(() => adapters.getTargets(signal))
-      .then(value => finish(value), () => finish([]))
+  }
+  return { targets: Array.isArray(targets) ? targets : [], warning }
+}
+
+function destroyDispatcher(dispatcher) {
+  if (!dispatcher) return
+  try {
+    const closing = typeof dispatcher.destroy === 'function' ? dispatcher.destroy() : dispatcher.close()
+    void Promise.resolve(closing).catch(() => {})
+  } catch { /* preserve the original timeout or cancellation */ }
+}
+
+async function checkTargets(adapters, env, targets, timeoutMs, signal) {
+  if (!targets.length) return []
+  const started = performance.now()
+  const results = new Map()
+  const row = item => ({
+    id: item.id, kind: item.kind ?? item.id, labelKey: item.labelKey,
+    target: safeTargetLabel(item.url), latencyMs: Math.round(performance.now() - started),
   })
+  try {
+    await bounded(timeoutMs, signal, async scoped => {
+      const dispatcher = await adapters.createDispatcher(envLookupOf(env), { allowH2: false })
+      const destroy = () => destroyDispatcher(dispatcher)
+      if (scoped.aborted) return destroy()
+      scoped.addEventListener('abort', destroy, { once: true })
+      try {
+        await Promise.all(targets.map(async item => {
+          try {
+            const response = await adapters.probeHttpTarget({ dispatcher, url: item.parsedUrl.href, timeoutMs, signal: scoped })
+            const statusCode = response?.statusCode ?? null
+            const failed = !Number.isInteger(statusCode) || statusCode >= 500 || statusCode === 407
+            const code = statusCode === 407 ? 'proxyAuthRequired' : failed ? 'httpError' : 'ok'
+            if (!scoped.aborted) results.set(item, { ...row(item), status: failed ? 'fail' : 'pass', code, statusCode })
+          } catch (error) {
+            if (!scoped.aborted) results.set(item, { ...row(item), status: 'fail', ...classifyProbeError(error) })
+          }
+        }))
+      } finally {
+        if (!scoped.aborted) {
+          try { await dispatcher.close() } catch { destroy() }
+        }
+        scoped.removeEventListener('abort', destroy)
+      }
+    })
+  } catch (error) {
+    const classified = classifyProbeError(error)
+    const code = ['timeout', 'aborted'].includes(classified.code) ? classified.code : 'dispatcherUnavailable'
+    for (const item of targets) {
+      if (!results.has(item)) results.set(item, { ...row(item), status: 'fail', code, message: classified.message })
+    }
+  }
+  return targets.map(item => results.get(item))
 }
 
 /**
@@ -127,7 +189,7 @@ export async function runDiagnostics({ config, baseline, adapters, signal }) {
     const results = await Promise.all(proxyUrls.map(async url => {
       const begin = performance.now()
       try {
-        await adapters.probeProxyEndpoint({ url, timeoutMs, signal })
+        await bounded(timeoutMs, signal, scoped => adapters.probeProxyEndpoint({ url, timeoutMs, signal: scoped }))
         return { ok: true, latencyMs: Math.round(performance.now() - begin), target: safeTargetLabel(url) }
       } catch (error) {
         return { ok: false, latencyMs: Math.round(performance.now() - begin), ...classifyProbeError(error), target: safeTargetLabel(url) }
@@ -147,81 +209,25 @@ export async function runDiagnostics({ config, baseline, adapters, signal }) {
   // Target discovery consults optional DSH services and may be slow or refuse
   // to settle. Bound it by the same request signal/timeout as the probes so a
   // cancelled diagnostic request cannot hang the Host route indefinitely.
-  const targets = await loadTargets(adapters, timeoutMs, signal)
+  const { targets, warning } = await loadTargets(adapters, timeoutMs, signal)
   const probeTargets = targets
     .map(item => ({ ...item, parsedUrl: targetUrlToProbe(item.url) }))
     .filter(item => item.parsedUrl !== null)
 
-  const targetChecksPromise = (async () => {
-    let dispatcher
-    try {
-      const envRecord = config.mode === 'follow'
-        ? baseline?.env ?? {}
-        : policyEnvironmentFor(config, effective)
-      dispatcher = await adapters.createDispatcher(envLookupOf(envRecord), { allowH2: false })
-    } catch (error) {
-      const classified = classifyProbeError(error)
-      return probeTargets.map(item => ({
-        id: item.id,
-        kind: item.kind ?? item.id,
-        labelKey: item.labelKey,
-        target: safeTargetLabel(item.url),
-        status: 'fail',
-        code: 'dispatcherUnavailable',
-        message: classified.message,
-        latencyMs: null,
-      }))
-    }
-    try {
-      return await Promise.all(probeTargets.map(async item => {
-        const begin = performance.now()
-        try {
-          const response = await adapters.probeHttpTarget({
-            dispatcher,
-            url: item.parsedUrl.href,
-            timeoutMs,
-            signal,
-          })
-          const statusCode = response?.statusCode
-          const latencyMs = Math.round(performance.now() - begin)
-          const failed = !Number.isInteger(statusCode) || statusCode >= 500
-          return {
-            id: item.id,
-            kind: item.kind ?? item.id,
-            labelKey: item.labelKey,
-            target: safeTargetLabel(item.url),
-            status: failed ? 'fail' : 'pass',
-            code: failed ? 'httpError' : 'ok',
-            statusCode: statusCode ?? null,
-            latencyMs,
-          }
-        } catch (error) {
-          const classified = classifyProbeError(error)
-          return {
-            id: item.id,
-            kind: item.kind ?? item.id,
-            labelKey: item.labelKey,
-            target: safeTargetLabel(item.url),
-            status: 'fail',
-            code: classified.code,
-            ...(classified.message ? { message: classified.message } : {}),
-            latencyMs: Math.round(performance.now() - begin),
-          }
-        }
-      }))
-    } finally {
-      try {
-        await dispatcher.close()
-      } catch {
-        // A failed close must not turn a completed probe into an uncaught failure.
-      }
-    }
-  })()
-
-  const [localCheck, targetChecks] = await Promise.all([localCheckPromise, targetChecksPromise])
-  const checks = [localCheck, ...targetChecks]
+  const env = config.mode === 'follow' ? baseline?.env ?? {} : policyEnvironmentFor(config, effective)
+  const [localCheck, targetChecks] = await Promise.all([
+    localCheckPromise, checkTargets(adapters, env, probeTargets, timeoutMs, signal),
+  ])
+  const cancelled = Boolean(signal?.aborted)
+  const incomplete = !cancelled && !targetChecks.length
+  const checks = [localCheck]
+  if (warning || incomplete) checks.push({
+    id: 'discovery', labelKey: 'diag.targets.discovery', status: 'warn', code: warning ?? 'noTargets',
+  })
+  checks.push(...targetChecks)
   return {
-    ok: checks.every(check => check.status !== 'fail'),
+    ok: !cancelled && !incomplete && checks.every(check => check.status !== 'fail'),
+    cancelled, incomplete,
     testedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
     candidateMode: config.mode,

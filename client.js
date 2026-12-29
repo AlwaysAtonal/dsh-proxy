@@ -69,7 +69,7 @@ window.__ModuleLoader__.load({
       resetDone: '已恢复默认配置：跟随现有配置。',
       'summary.loading': '正在读取代理设置…',
       'summary.error': '代理设置暂时不可用',
-      'current.title': '当前已保存并生效的设置',
+      'current.title': '当前生效设置',
       'current.http': 'HTTP 代理',
       'current.https': 'HTTPS 代理',
       'current.bypass': '直连规则',
@@ -92,11 +92,11 @@ window.__ModuleLoader__.load({
       'warning.installerRestoreFailed': '插件安装器环境已被其他设置接管，或其恢复操作失败。本插件没有覆盖外部值；请检查并重启 DSH 以确认安装器设置。',
       'warning.launchProxyMayOverrideChildren': 'DSH 启动时已设置过旧的代理变量。当前 Host 与插件安装器已切换到新设置，但部分由工具启动的普通子进程可能仍读取启动时的代理。',
       'warning.proxyLibraryDiagnostic': 'DSH 代理模块报告了一条诊断。',
-      'warning.invalidStoredConfig': '已保存的配置无效，当前暂时跟随启动环境。请重新填写并保存，或点击“保存并应用”用当前默认设置覆盖修复。',
-      'warning.storedConfigDiverged': '新配置未能应用，且旧配置未能写回磁盘。已保存的设置可能与当前生效设置不一致；请重新保存或恢复默认。',
+      'warning.invalidStoredConfig': '已保存的配置无效。请检查当前生效设置，重新保存或恢复默认。',
+      'warning.storedConfigDiverged': '已保存的设置可能与当前生效设置不一致。请重新保存或恢复默认。',
       'warning.applyFailedFallback': '无法应用已保存的代理，当前暂时跟随启动环境。',
-      'warning.applyFailed': '新代理配置未能应用，已保留之前的设置。',
-      'warning.applyFailedRolledBack': '新配置未能应用，已尝试恢复之前的代理。',
+      'warning.applyFailed': '代理配置未能应用，请检查当前网络设置。',
+      'warning.applyFailedRolledBack': '新配置未能应用，运行时已恢复之前的代理策略。',
       'warning.generic': '代理运行时报告了一个问题。',
       'test.legend': '网络连接检测',
       'test.desc': '只验证当前表单中的配置，不会自动保存。收到任何 HTTP 响应都说明目标可达；5xx、代理拒绝或网络错误会标记为失败。',
@@ -105,6 +105,8 @@ window.__ModuleLoader__.load({
       'test.ok': '检测通过',
       'test.warn': '通过，但有注意事项',
       'test.failed': '存在失败项',
+      'test.incomplete': '检测未完成',
+      'test.noTargets': '未检测任何网络目标，请重试。',
       'test.cancelled': '检测已取消，未更改代理。',
       'test.summary': '{passed} 通过 · {warn} 注意 · {fail} 失败',
       'test.hint': '“测试连接”只检查当前表单，不保存，也不会切换正在使用的代理。',
@@ -112,6 +114,10 @@ window.__ModuleLoader__.load({
       'test.at': '检测时间 {time}',
       'test.empty': '还没有检测结果。',
       'diag.targets.localProxy': '本地代理端口',
+      'diag.targets.discovery': '获取检测目标',
+      'diag.codes.discoveryTimeout': '读取服务配置超时，部分检测目标可能使用默认地址。',
+      'diag.codes.discoveryFailed': '无法读取服务配置，部分检测目标可能使用默认地址。',
+      'diag.codes.noTargets': '没有可用的网络检测目标。',
       'diag.targets.deepseek': 'DeepSeek API',
       'diag.targets.officialMarket': '官方插件市场索引',
       'diag.targets.communityMarket': '社区插件市场目录',
@@ -147,7 +153,7 @@ window.__ModuleLoader__.load({
       'error.INVALID_CONFIG': '配置未通过校验，请检查以下项目。',
       'error.CONFIG_UNAVAILABLE': '当前 Host 没有提供配置编辑服务，无法保存设置。',
       'error.SAVE_FAILED': '保存配置失败，请稍后重试。',
-      'error.APPLY_FAILED': '新代理未能应用，运行时已恢复到可用状态；请检查当前生效设置和提示。',
+      'error.APPLY_FAILED': '新代理未能应用，请检查当前生效设置和提示。',
       'error.INVALID_BODY': '请求内容格式无效。',
       'error.HOST_UNAVAILABLE': '无法连接 DSH Host，请确认应用仍在运行。',
       'error.generic': '发生未知错误。',
@@ -217,7 +223,7 @@ window.__ModuleLoader__.load({
       resetDone: 'Defaults restored: follow existing settings.',
       'summary.loading': 'Reading proxy settings…',
       'summary.error': 'Proxy settings unavailable',
-      'current.title': 'Saved and active settings',
+      'current.title': 'Active settings',
       'current.http': 'HTTP proxy',
       'current.https': 'HTTPS proxy',
       'current.bypass': 'Bypass rules',
@@ -240,10 +246,10 @@ window.__ModuleLoader__.load({
       'warning.installerRestoreFailed': 'The plugin installer environment was taken over by another setting or could not be restored. This plugin did not overwrite the external value; review installer settings and restart DSH.',
       'warning.launchProxyMayOverrideChildren': 'DSH had older proxy variables at launch. This Host and plugin installer switched, but some ordinary child processes launched by tools may still read the launch-time proxy.',
       'warning.proxyLibraryDiagnostic': 'The DSH proxy module reported a diagnostic.',
-      'warning.invalidStoredConfig': 'The saved configuration is invalid, so DSH is following the launch environment for now. Fill it in again, or click Save and apply to overwrite it with the current defaults.',
-      'warning.storedConfigDiverged': 'The new configuration could not be applied and the previous one could not be written back to disk. Saved settings may differ from the active ones; save again or restore defaults.',
+      'warning.invalidStoredConfig': 'The saved configuration is invalid. Review the active settings, then save again or restore defaults.',
+      'warning.storedConfigDiverged': 'Saved settings may differ from the active ones. Save again or restore defaults.',
       'warning.applyFailedFallback': 'The saved proxy could not be applied; DSH is following the launch environment for now.',
-      'warning.applyFailed': 'The new proxy configuration could not be applied; the previous settings were kept.',
+      'warning.applyFailed': 'The proxy configuration could not be applied. Check the active network settings.',
       'warning.applyFailedRolledBack': 'The new configuration could not be applied; the previous proxy was restored.',
       'warning.generic': 'The proxy runtime reported a problem.',
       'test.legend': 'Network diagnostics',
@@ -253,6 +259,8 @@ window.__ModuleLoader__.load({
       'test.ok': 'All checks passed',
       'test.warn': 'Passed with warnings',
       'test.failed': 'Some checks failed',
+      'test.incomplete': 'Test incomplete',
+      'test.noTargets': 'No network targets were tested. Try again.',
       'test.cancelled': 'Test cancelled; the proxy was not changed.',
       'test.summary': '{passed} passed · {warn} warnings · {fail} failed',
       'test.hint': 'Test connection only checks this form; it does not save or switch the active proxy.',
@@ -260,6 +268,10 @@ window.__ModuleLoader__.load({
       'test.at': 'Tested at {time}',
       'test.empty': 'No test results yet.',
       'diag.targets.localProxy': 'Local proxy port',
+      'diag.targets.discovery': 'Network target discovery',
+      'diag.codes.discoveryTimeout': 'Service discovery timed out. Some checks may use default addresses.',
+      'diag.codes.discoveryFailed': 'Service settings were unavailable. Some checks may use default addresses.',
+      'diag.codes.noTargets': 'No usable network targets were found.',
       'diag.targets.deepseek': 'DeepSeek API',
       'diag.targets.officialMarket': 'Official plugin market index',
       'diag.targets.communityMarket': 'Community plugin market catalog',
@@ -295,7 +307,7 @@ window.__ModuleLoader__.load({
       'error.INVALID_CONFIG': 'Configuration validation failed. Review the fields below.',
       'error.CONFIG_UNAVAILABLE': 'This Host does not expose configuration editing, so settings cannot be saved.',
       'error.SAVE_FAILED': 'Saving the configuration failed. Try again.',
-      'error.APPLY_FAILED': 'The new proxy could not be applied; the runtime was returned to a usable state. Review the active settings and notices.',
+      'error.APPLY_FAILED': 'The new proxy could not be applied. Review the active settings and notices.',
       'error.INVALID_BODY': 'The request body is invalid.',
       'error.HOST_UNAVAILABLE': 'Could not reach the DSH Host. Confirm the app is still running.',
       'error.generic': 'An unexpected error occurred.',
@@ -613,15 +625,17 @@ window.__ModuleLoader__.load({
       const passedCount = checks.filter(check => check && check.status === 'pass').length
       const warningCount = checks.filter(check => check && check.status === 'warn').length
       const failedCount = checks.filter(check => check && check.status === 'fail').length
-      const hasFailures = failedCount > 0
+      const incomplete = result.incomplete || !checks.some(check => check && !['installer', 'local-proxy', 'discovery'].includes(check.id) && check.status !== 'skip')
+      const hasFailures = failedCount > 0 || result.ok === false
       const hasWarnings = warningCount > 0
-      const summaryKey = hasFailures ? 'test.failed' : hasWarnings ? 'test.warn' : 'test.ok'
-      const summaryClass = hasFailures ? 'dsh-proxy-state-fail' : hasWarnings ? 'dsh-proxy-state-warn' : 'dsh-proxy-state-pass'
+      const summaryKey = incomplete ? 'test.incomplete' : hasFailures ? 'test.failed' : hasWarnings ? 'test.warn' : 'test.ok'
+      const summaryClass = incomplete ? 'dsh-proxy-state-warn' : hasFailures ? 'dsh-proxy-state-fail' : hasWarnings ? 'dsh-proxy-state-warn' : 'dsh-proxy-state-pass'
       return h('div', { className: 'dsh-proxy-card' },
         h('div', { className: 'dsh-proxy-card-title' }, t('test.legend')),
         h('div', { className: 'dsh-proxy-diag-head' },
           h('div', { className: 'dsh-proxy-diag-summary', role: 'status', 'aria-live': 'polite' },
             h('strong', { className: summaryClass }, t(summaryKey)),
+            incomplete ? h('span', null, t('test.noTargets')) : null,
             h('span', { className: 'dsh-proxy-diag-meta' }, tf(t, 'test.summary', { passed: passedCount, warn: warningCount, fail: failedCount })),
             Number.isFinite(result.durationMs) ? h('span', { className: 'dsh-proxy-diag-meta' }, tf(t, 'test.duration', { ms: result.durationMs })) : null,
           ),
@@ -706,6 +720,7 @@ window.__ModuleLoader__.load({
       const [testResult, setTestResult] = React.useState(null)
       const [confirmReset, setConfirmReset] = React.useState(false)
       const testAbort = React.useRef(null)
+      React.useEffect(() => () => testAbort.current?.abort(), [])
       const busy = savingAction !== null || testing
       const summaryView = props && props.view === 'summary'
       const activeLocale = locale && typeof locale.getSnapshot === 'function' ? locale.getSnapshot().active : ''
@@ -800,7 +815,7 @@ window.__ModuleLoader__.load({
         setTestResult(null)
         try {
           const result = await apiRequest('test', { method: 'POST', body: JSON.stringify({ config: candidateFromForm(form) }), signal: controller.signal })
-          setTestResult(result)
+          setTestResult(controller.signal.aborted ? { cancelled: true } : result)
         } catch (error) {
           if (controller.signal.aborted || (error && (error.name === 'AbortError' || error.code === 'ABORT_ERR'))) {
             setTestResult({ cancelled: true })
@@ -951,7 +966,7 @@ window.__ModuleLoader__.load({
             ),
           ) : null,
           ready ? h(React.Fragment, null,
-            busy ? h('div', { className: 'dsh-proxy-progress', role: 'progressbar', 'aria-label': savingAction === 'save' ? t('saving') : testing ? t('testing') : t('resetting') },
+            savingAction ? h('div', { className: 'dsh-proxy-progress', role: 'progressbar', 'aria-label': savingAction === 'save' ? t('saving') : t('resetting') },
               h('div', { className: 'dsh-proxy-progress-bar' })) : null,
             h('div', { className: 'dsh-proxy-card' },
               h('div', { className: 'dsh-proxy-card-title' }, t('modeLegend')),
@@ -986,11 +1001,11 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsh-proxy-alert-detail' }, t('resetHint'))) : null,
             feedbackBanner,
             h(WarningNotice, { t, warnings: data.warnings, storedConfigErrors: data.storedConfigErrors }),
+            h(Diagnostics, { t, result: testResult, testing, localeTag }),
             h('div', { className: 'dsh-proxy-card' },
               h('div', { className: 'dsh-proxy-card-title' }, t('current.title')),
               h(RuntimeSummary, { t, data, form }),
             ),
-            h(Diagnostics, { t, result: testResult, testing, localeTag }),
           ) : null,
         ),
       )

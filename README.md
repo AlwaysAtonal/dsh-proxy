@@ -51,7 +51,7 @@ The two DSH host packages used by this plugin are declared as optional peers, so
    npm pack --cache ./.npm-cache
    ```
 
-   The result is `dsh-proxy-1.0.0.tgz`.
+   The result is `dsh-proxy-1.0.1.tgz`.
 2. In DSH, open **Plugins**, choose **Add plugin**, and select the archive or this directory. You can also install the archive with your normal `dsh plugin` workflow.
 3. Open the new bundle's detail page, enable it if needed, and go to **Network proxy**.
 
@@ -67,6 +67,8 @@ The package declares no runtime npm dependencies beyond Host-provided peers, so 
 3. In manual mode, optionally expand **Advanced settings** to set separate HTTP/HTTPS proxy URLs, custom `NO_PROXY` entries, and the per-probe timeout.
 4. Choose **Test connection** to test the current draft without saving it. The checks show latency, status, a translated reason, and optional technical detail.
 5. Choose **Save and apply**. Settings are stored as volatile fields in the current profile's plugin row through DSH's `configEditor`.
+
+If a change fails, check **Active settings**. When saved and active settings differ, save again or restore defaults before restarting. A delayed profile notification cannot retry a failed change. A discovery timeout uses the available default targets with a warning. No usable targets means the test is incomplete. Cancelling or timing out closes only the disposable diagnostic connections.
 
 ### Supported scope
 
@@ -134,7 +136,7 @@ The transport integration test runs against the installed DSH runtime and only t
 
 ```sh
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" \
-  --test tests/transport.integration.test.mjs
+  --test tests/*.integration.test.mjs
 ```
 
 It verifies real `fetch` routing, HTTP/HTTPS override installation, package-manager environment inheritance, direct mode, follow restore, in-flight streaming across a switch, and unload restoration. Public internet connectivity is intentionally not assumed by the test suite.

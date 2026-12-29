@@ -21,7 +21,7 @@ function ensureTrailingSlash(url) {
   return url.endsWith('/') ? url : `${url}/`
 }
 
-function boundedDiscovery(run, timeoutMs, signal, fallback) {
+function boundedDiscovery(run, timeoutMs, signal, onTimeout) {
   return new Promise(resolve => {
     let settled = false
     let timer
@@ -32,22 +32,25 @@ function boundedDiscovery(run, timeoutMs, signal, fallback) {
       signal?.removeEventListener('abort', onAbort)
       resolve(value)
     }
-    const onAbort = () => finish(fallback)
+    const onAbort = () => finish(null)
     if (signal?.aborted) {
-      finish(fallback)
+      finish(null)
       return
     }
-    timer = setTimeout(() => finish(fallback), Math.max(1, timeoutMs))
+    timer = setTimeout(() => {
+      onTimeout?.()
+      finish(null)
+    }, Math.max(1, timeoutMs))
     signal?.addEventListener('abort', onAbort, { once: true })
-    Promise.resolve().then(run).then(finish, () => finish(fallback))
+    Promise.resolve().then(run).then(finish, () => finish(null))
   })
 }
 
-async function registryCandidate(ctx, timeoutMs, signal) {
+async function registryCandidate(ctx, timeoutMs, signal, onTimeout) {
   const manager = ctx.get?.('pluginManager')
   if (manager && typeof manager.registries === 'function') {
     try {
-      const registries = await boundedDiscovery(() => manager.registries(), timeoutMs, signal, null)
+      const registries = await boundedDiscovery(() => manager.registries(), timeoutMs, signal, onTimeout)
       const ordered = [
         registries?.resolved,
         registries?.registry,
@@ -64,11 +67,11 @@ async function registryCandidate(ctx, timeoutMs, signal) {
   return FALLBACK_NPM
 }
 
-async function officialMarketCandidate(ctx, timeoutMs, signal) {
+async function officialMarketCandidate(ctx, timeoutMs, signal, onTimeout) {
   const market = ctx.get?.('pluginMarket')
   if (!market || typeof market.listIndexes !== 'function') return null
   try {
-    const indexes = await boundedDiscovery(() => market.listIndexes(), timeoutMs, signal, null)
+    const indexes = await boundedDiscovery(() => market.listIndexes(), timeoutMs, signal, onTimeout)
     if (!Array.isArray(indexes)) return null
     for (const index of indexes) {
       const url = safeHttpUrl(index?.url)
@@ -88,9 +91,13 @@ export async function collectTargets(ctx, env = process.env, options = {}) {
   const timeoutMs = Math.max(1, Math.min(Number.isFinite(options.timeoutMs) ? options.timeoutMs : 2000, 2500))
   const signal = options.signal
   const [officialMarket, registry] = await Promise.all([
-    officialMarketCandidate(ctx, timeoutMs, signal),
-    registryCandidate(ctx, timeoutMs, signal),
+    officialMarketCandidate(ctx, timeoutMs, signal, options.onTimeout),
+    registryCandidate(ctx, timeoutMs, signal, options.onTimeout),
   ])
+  return defaultTargets(env, officialMarket, registry)
+}
+
+export function defaultTargets(env, officialMarket = null, registry = FALLBACK_NPM) {
   const candidates = [
     {
       id: 'deepseek',

@@ -220,6 +220,7 @@ test('settings page loads state, edits manual fields, shows diagnostics and hand
   let lastSavedConfig = null
   let slowTest = false
   let warningTest = false
+  let emptyTest = false
   const stateFlags = { storedConfigInvalid: false, storedConfigErrors: [], storedConfigDiverged: false }
   const initialConfig = {
     mode: 'follow', scheme: 'http', host: '127.0.0.1', port: 7890,
@@ -250,11 +251,18 @@ test('settings page loads state, edits manual fields, shows diagnostics and hand
           else options.signal?.addEventListener('abort', abort, { once: true })
         })
       }
+      if (emptyTest) {
+        return jsonResponse({ ok: false, incomplete: true, checks: [
+          { id: 'local-proxy', status: 'pass', code: 'ok' },
+          { id: 'installer', status: 'pass', code: 'synchronized' },
+          { id: 'discovery', labelKey: 'diag.targets.discovery', status: 'warn', code: 'discoveryTimeout' },
+        ] })
+      }
       if (warningTest) {
         return jsonResponse({
           ok: true, durationMs: 10, testedAt: new Date().toISOString(), saved: true,
           checks: [
-            { id: 'local-proxy', status: 'pass', code: 'ok', latencyMs: 5 },
+            { id: 'deepseek', status: 'pass', code: 'ok', latencyMs: 5 },
             { id: 'installer', status: 'warn', code: 'installerOverlayUnavailable', labelKey: 'diag.targets.installer' },
           ],
         })
@@ -400,6 +408,13 @@ test('settings page loads state, edits manual fields, shows diagnostics and hand
     assert.match(textOf(current), /Installer environment is not writable/)
     assert.equal(textOf(current).includes('All checks passed'), false)
     assert.match(textOf(current), /The form matches the saved configuration/)
+
+    emptyTest = true
+    warningTestButton.props.onClick()
+    current = await waitFor(root => textOf(root).includes('Test incomplete'))
+    assert.match(textOf(current), /No network targets were tested/)
+    assert.match(textOf(current), /Service discovery timed out/)
+    assert.doesNotMatch(textOf(current), /All checks passed|Passed with warnings/)
 
     // A failed persistence rollback can leave the saved state diverged while
     // the active config is already the default follow. Recovery must not

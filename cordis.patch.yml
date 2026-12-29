@@ -1,0 +1,12 @@
+- insert:
+    - id: dsh-proxy
+      name: dsh-proxy
+      config:
+        mode: follow
+        scheme: http
+        host: 127.0.0.1
+        port: 7890
+        httpProxy: ''
+        httpsProxy: ''
+        bypass: ''
+        timeoutMs: 8000

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Network proxy",
+    "description": "Configure a local HTTP/HTTPS proxy for DSH model calls, web tools, the plugin market, and plugin installation. Open Plugins → Network proxy. First release supports loopback HTTP/HTTPS proxies without authentication. Saved settings apply to the current Host and are synchronized to bundled plugin installers; after changing proxies, fully restart DSH if the community plugin market still uses its cached old route."
+  }
+}

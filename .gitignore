@@ -1,0 +1,19 @@
+# Dependencies and generated stores
+node_modules/
+.pnpm-store/
+
+# Build, pack and release outputs
+.pack-cache/
+.pack-result.json
+*.tgz
+
+# Local integration and verification scratch data
+.test-home/
+.verify-home-*/
+.test-*.pkl
+.test-*.txt
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp

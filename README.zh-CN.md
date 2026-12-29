@@ -1,0 +1,124 @@
+# dsh-proxy · DeepSeek Harness 本地网络代理插件
+
+在 DeepSeek Harness（DSH）内配置本地 HTTP/HTTPS 代理，立即作用于当前 Host，同步到插件安装器子进程，并检测 DSH 实际使用的网络路径。
+
+[English README](README.md)
+
+## 功能
+
+- **原生插件设置页**：位于「插件 → 网络代理」，使用 `plugins.bundle.config` 插槽。
+- **三种模式**：跟随现有配置（启动时的环境）、使用手动本地代理、强制直连。
+- **HTTP / HTTPS 代理**：主代理地址与端口，可选分别覆盖 HTTP、HTTPS 代理 URL，自定义 `NO_PROXY` 直连规则。
+- **模型与联网工具**：复用 DSH 已安装的 `@deepseek-ai/dsh-http-proxy` 全局策略层，覆盖普通 Node `fetch` 调用方，例如模型请求、网页搜索/抓取与 HTTP MCP。
+- **插件安装器**：将代理变量明确叠加到当前 Profile 的包管理器环境，让插件安装、更新所启动的 pnpm/Git 子进程获得所选代理，即使 DSH 启动时已有另一份显式代理环境。桌面版使用启动器提供的环境对象；CLI Profile 在活动插件管理器可用时会注入一个兼容、可恢复的调用描述，并在跟随模式或卸载时移除。
+- **连接诊断**：检查本地代理端口，以及 DeepSeek API、已配置的插件市场索引、社区插件市场目录、当前 npm 仓库、GitHub 和安装器环境。
+- **安全切换**：先校验再保存；运行时应用失败会恢复旧配置；插件卸载时恢复启动策略与原始环境变量；正在流式返回的请求会在原代理连接上完成，不会阻塞新设置的切换。
+- **中英双语界面与元数据**。
+
+## 环境要求
+
+- DSH `0.4.0-rc.1` 或兼容的 `0.4.x`。
+- 本机回环地址上的**免认证 HTTP 或 HTTPS 代理**：`127.0.0.0/8`、`localhost` 或 `::1`。首版有意不支持 SOCKS 与用户名/密码认证，因为代理 URL 可能被子进程读取。
+- 需要代理的网络目标必须能够通过该代理访问；“强制直连”会有意绕过启动时的代理。
+
+## 安装
+
+这是一个标准 DSH 组合包。安装之前不会修改当前 DSH 安装目录或你的用户配置。
+
+1. 在本目录生成可安装包：
+
+   ```sh
+   npm pack --cache ./.npm-cache
+   ```
+
+   会得到 `dsh-proxy-1.0.0.tgz`。
+2. 在 DSH 中打开「插件」，选择「添加插件」，选择该压缩包或本目录；也可以使用你常用的 `dsh plugin` 安装流程。
+3. 打开新组合包的详情页，确认启用后进入「网络代理」。
+
+除了由 DSH 宿主提供的 peer 包之外，本插件没有额外的运行时 npm 依赖，因此打包和安装不需要额外下载打包器或第二份代理库。
+
+## 使用
+
+1. 打开「插件 → 网络代理」。
+2. 选择模式：
+   - **跟随现有配置**：默认，不改变 DSH 启动时已有的代理策略。
+   - **手动代理**：填写代理协议、地址和端口，例如 `HTTP`、`127.0.0.1`、`7890`。
+   - **强制直连**：移除 Host 的代理路由，并清空/绕过安装器子进程的代理环境变量。
+3. 手动模式下可展开「高级设置」，填写独立的 HTTP/HTTPS URL、附加直连域名和检测超时。
+4. 点击「测试连接」只验证当前表单，不保存，也不会修改正在运行的代理。结果会显示耗时、状态、原因和可选的技术详情。
+5. 点击「保存并应用」。配置通过 DSH 的 `configEditor` 保存为当前 Profile 插件行的 volatile 字段。
+
+### 首版覆盖范围
+
+| 功能 | 行为 |
+|---|---|
+| 模型 API | 通过 DSH 全局 HTTP 代理分发器；覆盖普通 Node `fetch` 调用方。 |
+| 网页搜索/抓取 | 所用提供方最终使用 Node fetch / DSH 分发器时生效。 |
+| 插件市场 | 官方索引等 Node fetch 请求遵循 Host 分发器；社区市场 `dshmarket` 读取代理环境变量，并可能缓存代理连接。 |
+| 插件安装/更新 | 通过 `profileContext.packageManager.env` 向 pnpm/Git 明确注入代理环境，覆盖安装器子进程中的旧值。 |
+| HTTP MCP | Host 标准 fetch 分发器覆盖；stdio MCP 是否继承取决于其启动器是否转发进程环境。 |
+| DSH 自身 Web 界面/API | 回环地址始终直连，浏览器到 Host 的连接不会绕经代理形成环路。 |
+
+### 已知限制
+
+- **社区市场缓存**：`dshmarket` 会缓存自己的代理分发器。运行中切换代理后，内置 DSH 请求与插件安装器立即切换，但社区市场的下一次目录/搜索请求可能仍使用旧连接；如仍走旧路由，请完全重启 DSH。
+- **社区市场直连重试**：部分版本的 `dshmarket` 在本机代理失败后会再次尝试直连。本插件无法保证第三方代码绝不直连；验收时可使用只有经代理才能到达的测试目标。
+- **显式启动代理环境**：DSH 对普通子进程会保留启动时显式设置的代理变量（`scrubbedParentEnv()`）。本插件会显示相应警告；Host fetch 层与插件安装器已明确切换，但其他工具启动的某些子进程可能仍然使用旧值。
+- **CLI 安装器回退**：CLI Profile 通常没有 `profileContext.packageManager`，插件会注入一个可逆的包管理器调用描述来携带代理覆盖。若 Host 对象被冻结，或活动插件管理器没有暴露可用的 `pnpmCommand`，安装器保持 DSH 原有行为，界面会显示告警，不会声称已同步。
+- **缓存响应**：连通性检测只证明网络可达，不证明市场列表来自新的网络请求，也不证明受保护接口已授权成功。
+- **首版不覆盖**：SOCKS4/SOCKS5、PAC、认证代理、自定义 CA/TLS 拦截、基于旧 `node:http` 的遥测导出器、隔离的模型生成代码 PTC 运行时，以及绕过 Host 的浏览器渲染进程请求。
+- **作用范围**：设置属于当前 DSH Profile，同一 Profile 中的会话共用。插件卸载时会恢复安装器环境覆盖。
+- **不是防火墙**：本插件管理客户端的出站代理配置，不提供强制阻断直连、系统全局代理或透明 TUN。
+
+## 架构
+
+```text
+Client：plugins.bundle.config 设置页
+   │  fetch api/dsh-proxy/{state,test,save,reset}
+   ▼
+Host：ProxyRuntime（需认证的精确 fetch 路由）
+   ├─ 校验与脱敏状态
+   ├─ configEditor → Profile 中插件行的 volatile 配置
+   ├─ ProxyController
+   │    ├─ DSH installProxyFromEnvironment（全局 Node fetch）
+   │    ├─ process.env 覆盖（npm/Git 及其他子进程消费者）
+   │    └─ packageManager.env 覆盖（插件安装器子进程）
+   └─ runDiagnostics（候选配置的独立分发器）
+```
+
+关键实现：
+
+- 在插件做任何修改之前捕获启动代理快照。
+- 桌面版把覆盖写入启动器拥有的 `profileContext.packageManager.env`；CLI 则在 `profileContext` 上临时注入兼容的 `packageManager` 调用描述，并在跟随模式或卸载时移除。
+- 切换策略时在后台关闭旧连接池；已开始的流继续在旧代理上完成，新请求立即使用新策略，保存操作不会被长回复阻塞。
+- 手动输入经过规范化和校验；只接受免认证、无路径、本机回环地址的 `http://` / `https://` 代理。
+- 返回 Client 的代理 URL 都会脱敏；诊断不发送凭据、不跟随重定向，也不暴露目标查询字符串。
+- 通过 `connection.fetch` 注册 owner-only 的鉴权 API，不会把修改代理的能力暴露为匿名端点。
+
+## 开发与测试
+
+使用 Node 22+ 运行独立单元测试：
+
+```sh
+node --test \
+  tests/config.test.mjs \
+  tests/controller.test.mjs \
+  tests/diagnostics.test.mjs \
+  tests/probes.test.mjs \
+  tests/targets.test.mjs \
+  tests/client.test.mjs \
+  tests/package.test.mjs
+```
+
+传输层集成测试使用已安装的 DSH 运行时，并且只连接本机模拟代理：
+
+```sh
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" \
+  --test tests/transport.integration.test.mjs
+```
+
+它验证真实 `fetch` 路由、独立 HTTP/HTTPS 覆盖、安装器环境合并、强制直连、跟随模式恢复、切换期间流式响应不中断，以及插件卸载后的恢复。测试套件不依赖公网可达性。
+
+## 许可证
+
+GPL-3.0-only，见 [LICENSE](LICENSE)。SVG 图标为本包原创绘制。

@@ -14,12 +14,11 @@ const expected = [
 ]
 
 export function validateRelease(pkg, tag) {
-  assert.equal(pkg.name, 'dsh-plugin-local-proxy')
+  assert.equal(pkg.name, 'dsh-proxy')
   assert.match(pkg.version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
   if (tag !== undefined) assert.equal(tag, `v${pkg.version}`, 'Tag must match the package version')
-  assert.ok(!pkg.private)
-  assert.equal(pkg.publishConfig.access, 'public')
-  assert.equal(pkg.publishConfig.registry, 'https://registry.npmjs.org/')
+  assert.equal(pkg.private, true, 'Keep this package private to npm')
+  assert.equal(pkg.publishConfig, undefined)
   assert.equal(pkg.repository.url, 'git+https://github.com/AlwaysAtonal/dsh-proxy.git')
   for (const name of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack']) {
     assert.ok(!pkg.scripts?.[name], `Unexpected lifecycle hook: ${name}`)

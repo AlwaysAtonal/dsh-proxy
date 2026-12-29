@@ -35,7 +35,7 @@ function fakeReact() {
 
 test('Client module registers a localized bundle configuration page', () => {
   const definition = loadDefinition()
-  assert.equal(definition.id, 'dsh-plugin-local-proxy')
+  assert.equal(definition.id, 'dsh-proxy')
   const mod = definition.factory(name => {
     assert.equal(name, 'react')
     return fakeReact()

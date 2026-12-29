@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-proxy
-      name: dsh-plugin-local-proxy
+      name: dsh-proxy
       config:
         mode: follow
         scheme: http

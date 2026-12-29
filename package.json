@@ -1,10 +1,7 @@
 {
-  "name": "dsh-plugin-local-proxy",
-  "version": "1.1.0",
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
+  "name": "dsh-proxy",
+  "version": "1.1.1",
+  "private": true,
   "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "http-proxy", "https-proxy"],
   "scripts": {
     "test": "node --test tests/client.test.mjs tests/config.test.mjs tests/controller.test.mjs tests/diagnostics.test.mjs tests/package.test.mjs tests/probes.test.mjs tests/targets.test.mjs",

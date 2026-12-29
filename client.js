@@ -1,9 +1,9 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-plugin-local-proxy',
+  id: 'dsh-proxy',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const NS = 'dsh-plugin-local-proxy'
+    const NS = 'dsh-proxy'
     const API = 'api/dsh-proxy'
     const DEFAULT_FORM = {
       mode: 'follow',

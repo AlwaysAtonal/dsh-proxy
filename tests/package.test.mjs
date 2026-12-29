@@ -8,24 +8,23 @@ import { validateRelease } from '../scripts/release.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-test('publication rejects mismatched tags, unsafe hooks and unexpected registries', () => {
+test('GitHub packaging rejects mismatched tags, unsafe hooks and registry publishing', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   validateRelease(pkg, `v${pkg.version}`)
   for (const tag of ['v1.0.2', 'v1.1.0-rc.1', 'master', '']) {
     assert.throws(() => validateRelease(pkg, tag))
   }
-  assert.throws(() => validateRelease({ ...pkg, private: true }))
+  assert.throws(() => validateRelease({ ...pkg, private: false }))
   assert.throws(() => validateRelease({ ...pkg, scripts: { prepare: 'build' } }))
-  assert.throws(() => validateRelease({ ...pkg, publishConfig: { ...pkg.publishConfig, registry: 'https://example.invalid/' } }))
+  assert.throws(() => validateRelease({ ...pkg, publishConfig: { access: 'public' } }))
 })
 
 test('bundle manifest exports its runtime, locale, icon and metadata files', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  assert.equal(pkg.name, 'dsh-plugin-local-proxy')
+  assert.equal(pkg.name, 'dsh-proxy')
   assert.equal(pkg.name, PACKAGE_NAME)
-  assert.notEqual(pkg.private, true)
-  assert.equal(pkg.publishConfig.access, 'public')
-  assert.equal(pkg.publishConfig.registry, 'https://registry.npmjs.org/')
+  assert.equal(pkg.private, true)
+  assert.equal(pkg.publishConfig, undefined)
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
@@ -47,7 +46,7 @@ test('bundle manifest exports its runtime, locale, icon and metadata files', () 
   }
   const patch = fs.readFileSync(path.join(root, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /id: dsh-proxy/)
-  assert.match(patch, /name: dsh-plugin-local-proxy$/m)
+  assert.match(patch, /name: dsh-proxy$/m)
   const icon = fs.readFileSync(path.join(root, 'icon.svg'), 'utf8')
   assert.match(icon, /viewBox="0 0 36 36"/)
   assert.equal(/<script|<style|<text|<image|foreignObject/i.test(icon), false)

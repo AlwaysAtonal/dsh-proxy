@@ -25,6 +25,26 @@ Configure a local HTTP/HTTPS proxy inside DeepSeek Harness (DSH), apply it to th
 
 The plugin is a standard DSH bundle. Keep the DSH installation and user profile untouched until you choose to install it.
 
+### Install directly from GitHub inside DSH
+
+DSH `0.4.0-rc.1` already provides the repository-address installer in its plugin page; no separate download is needed.
+
+1. Open **Plugins** in DSH.
+2. Click **Add plugin** and choose **Install a third-party plugin** if the menu appears.
+3. In **Package name or address**, enter:
+
+   ```text
+   https://github.com/AlwaysAtonal/dsh-proxy
+   ```
+
+   `github:AlwaysAtonal/dsh-proxy` is also accepted.
+4. Click **Install** and confirm that you trust the source.
+5. If DSH asks you to enable the installed plugin, enable it. Then open the plugin's detail page and select **Network proxy**.
+
+The two DSH host packages used by this plugin are declared as optional peers, so DSH supplies them at runtime and the installer does not download duplicate copies from npm. Git installation requires GitHub to be reachable from the machine running DSH.
+
+### Install from a local directory or archive
+
 1. Build an installable archive from this directory:
 
    ```sh

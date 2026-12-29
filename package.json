@@ -20,6 +20,14 @@
     "@deepseek-ai/dsh-http-proxy": "^0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.21.0"
   },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-http-proxy": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
